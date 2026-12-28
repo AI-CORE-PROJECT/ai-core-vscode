@@ -214,7 +214,7 @@ function updateQuotaBadge(windows, recurringAllowed, id = appliedProvider, statu
     const count = get('quota-badge-count');
     count.hidden = !credits;
     count.textContent = credits ? quotaNumber.format(balance) + uiText(' créditos') : '';
-    badge.querySelector('use').setAttribute('href', credits ? '#icon-coin' : '#icon-usage');
+    badge.querySelector('use').setAttribute('href', credits ? '#icon-coin' : '#icon-lucide-circle-gauge');
     const summary = credits ? count.textContent + uiText(' restantes') : uiText('Consultar uso de cuota');
     badge.firstElementChild.setAttribute('aria-label', (providerLabels.get(id) ?? id) + ' \u00b7 ' +
         summary + (warning ? uiText(' \u00b7 Cuota baja o agotada') : ''));
@@ -2186,7 +2186,7 @@ function renderHistory() {
     const search = get('history-search');
     const query = search.value.toLowerCase().trim();
     get('clear-history-search').hidden = !search.value;
-    const showArchived = get('show-archived').getAttribute('aria-pressed') === 'true';
+    const archived = get('archived-project-history');
     const stop = get('stop-background');
     const stopHadFocus = document.activeElement === stop;
     get('history-stop-slot').append(stop);
@@ -2197,8 +2197,8 @@ function renderHistory() {
         .sort(([, a], [, b]) => Number(!!b.pinned) - Number(!!a.pinned) || (b.updatedAt || 0) - (a.updatedAt || 0));
     if (!get('recent').hidden) historyPosition = scroll.scrollTop;
     history.replaceChildren();
+    archived.replaceChildren();
     for (const [id, entry] of entries) {
-        if (entry.archived && !showArchived) continue;
         if (query && !entry.title.toLowerCase().includes(query) &&
             !conversationProviderNames[entry.provider]?.toLowerCase().includes(query) &&
             !entry.preview?.toLowerCase().includes(query) &&
@@ -2287,8 +2287,9 @@ function renderHistory() {
         if (running) tools.append(stop);
         if (!entry.storedThreadId) tools.append(menu);
         if (tools.childElementCount) row.append(tools);
-        history.append(row);
+        (entry.archived ? archived : history).append(row);
     }
+    updateArchivedHistoryVisibility();
     updateHistoryExpansion(history, 3);
     const count = history.childElementCount;
     get('history-count').textContent = count + (count === 1 ? uiText(' conversaci\u00f3n') : uiText(' conversaciones'));
@@ -2316,7 +2317,7 @@ function renderHistory() {
     get('history-reload').hidden = !historyError && !(activeProvider === 'codex' && providerHistoryFailed);
     get('history-error').textContent = historyError;
     get('history-empty').hidden = historyLoading || !!historyError || !!entries.length || !!providerStatus.textContent;
-    get('history-no-results').hidden = !entries.length || !!history.childElementCount;
+    get('history-no-results').hidden = !query || !entries.length || !!history.childElementCount;
     const unsent = get('unsent-drafts');
     unsent.replaceChildren();
     for (const [id, draft] of [...drafts].reverse()) {
@@ -2349,15 +2350,15 @@ function renderHistorySaveStatus() {
 
 function relativeDate(timestamp) {
     if (!Number.isFinite(timestamp) || timestamp <= 0 || timestamp > 8640000000000000) return '';
-    const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
+    const elapsed = Date.now() - timestamp;
+    if (elapsed > 24 * 60 * 60 * 1000) {
+        return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(timestamp);
+    }
+    const minutes = Math.max(0, Math.floor(elapsed / 60000));
     const format = new Intl.RelativeTimeFormat(document.documentElement.lang, { numeric: 'auto' });
     if (minutes === 0) return uiText('Ahora');
     if (minutes < 60) return format.format(-minutes, 'minute');
-    if (minutes < 1440) return format.format(-Math.floor(minutes / 60), 'hour');
-    if (minutes < 10080) return format.format(-Math.floor(minutes / 1440), 'day');
-    return new Intl.DateTimeFormat(document.documentElement.lang, { day: 'numeric', month: 'short',
-        ...(new Date(timestamp).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
-    }).format(timestamp);
+    return format.format(-Math.floor(minutes / 60), 'hour');
 }
 
 function openStart() { openConversation(undefined); }
@@ -2378,13 +2379,17 @@ function loadGlobalHistory(delay = 0) {
     clearTimeout(globalHistoryTimer);
     const revision = ++globalHistoryRevision;
     const request = () => vscode.postMessage({ type: 'global-history-list', revision,
-        query: get('history-search').value, showArchived: get('show-archived').getAttribute('aria-pressed') === 'true' });
+        query: get('history-search').value });
     if (delay) globalHistoryTimer = setTimeout(request, delay);
     else request();
 }
 
-function renderGlobalHistory({ entries = [], error }) {
-    const history = get('global-history');
+function updateArchivedHistoryVisibility() {
+    const section = get('archived-history-section');
+    section.hidden = !get('archived-project-history').childElementCount && !get('archived-global-history').childElementCount;
+}
+
+function renderGlobalHistoryCards(history, entries) {
     history.replaceChildren();
     for (const entry of entries) {
         const row = document.createElement('div');
@@ -2434,9 +2439,16 @@ function renderGlobalHistory({ entries = [], error }) {
         row.append(button, tools);
         history.append(row);
     }
+}
+
+function renderGlobalHistory({ entries = [], archivedEntries = [], error }) {
+    const history = get('global-history');
+    renderGlobalHistoryCards(history, entries);
+    renderGlobalHistoryCards(get('archived-global-history'), archivedEntries);
     updateHistoryExpansion(history, 2);
+    updateArchivedHistoryVisibility();
     const status = get('global-history-status');
-    status.hidden = !!entries.length;
+    status.hidden = !!(entries.length || archivedEntries.length);
     status.textContent = error || uiText(get('history-search').value.trim()
         ? 'No hay conversaciones con estos filtros.' : 'No hay chats guardados en otros espacios de trabajo.');
 }
@@ -2464,11 +2476,6 @@ get('history-search').addEventListener('keydown', event => {
     clearHistorySearch();
 });
 get('clear-history-search').addEventListener('click', clearHistorySearch);
-get('show-archived').addEventListener('click', event => {
-    const filter = event.currentTarget;
-    filter.setAttribute('aria-pressed', String(filter.getAttribute('aria-pressed') !== 'true'));
-    refreshHistoryFilters();
-});
 get('editor-selection').addEventListener('click', () => {
     attachMenu.hidePopover();
     vscode.postMessage({ type: 'selection', conversation });
@@ -3420,7 +3427,7 @@ window.addEventListener('message', ({ data }) => {
                 openStart();
                 activeProvider = data.provider;
                 get('history-search').value = '';
-                get('show-archived').setAttribute('aria-pressed', 'false');
+                get('archived-history-section').open = false;
                 historyPosition = 0;
                 get('history-scroll').scrollTop = 0;
                 loadGlobalHistory();

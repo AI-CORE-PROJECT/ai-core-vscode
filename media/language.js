@@ -131,7 +131,7 @@ const translations = {
     "Guardar cambios": ["Save changes", "保存更改"],
     "Cancelar": ["Cancel", "取消"],
     "Vista ampliada": ["Enlarged view", "放大视图"],
-    "Mostrar archivadas": ["Show archived", "显示已归档的对话"],
+    "Conversaciones archivadas": ["Archived conversations", "已归档的对话"],
     "Detener": ["Stop", "停止"],
     "Cargando historial…": ["Loading history…", "正在加载历史记录…"],
     "Reintentar carga": ["Retry loading", "重新加载"],

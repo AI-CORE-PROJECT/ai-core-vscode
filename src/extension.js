@@ -1038,18 +1038,19 @@ function activate(context) {
                     } else if (message?.type === 'global-history-search') {
                         await searchGlobalHistory();
                     } else if (message?.type === 'global-history-list') {
-                        const { revision, query, showArchived } = message;
+                        const { revision, query } = message;
                         if (!Number.isSafeInteger(revision) || typeof query !== 'string') return;
                         try {
                             const indexes = (await readWorkspaceIndexes(indexDirectory))
-                                .filter(index => index.workspace.uri !== indexedWorkspace?.uri)
-                                .map(index => ({ ...index, conversations: showArchived === true ? index.conversations :
-                                    index.conversations.filter(entry => !entry.archived) }));
+                                .filter(index => index.workspace.uri !== indexedWorkspace?.uri);
+                            const searchByArchiveStatus = archived => searchWorkspaceIndexes(indexes.map(index => ({
+                                ...index, conversations: index.conversations.filter(entry => !!entry.archived === archived),
+                            })), query).map(entry => ({
+                                ...entry, providerName: providers[entry.provider]?.name,
+                                originProviderName: providers[entry.originProvider]?.name,
+                            }));
                             publish({ type: 'global-history-list', revision,
-                                entries: searchWorkspaceIndexes(indexes, query).map(entry => ({
-                                    ...entry, providerName: providers[entry.provider]?.name,
-                                    originProviderName: providers[entry.originProvider]?.name,
-                                })) });
+                                entries: searchByArchiveStatus(false), archivedEntries: searchByArchiveStatus(true) });
                         } catch {
                             publish({ type: 'global-history-list', revision,
                                 error: uiText('No se pudo cargar el historial global.') });
@@ -1329,6 +1330,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-grip" viewBox="0 0 16 16" stroke="none" fill="currentColor"><circle cx="6" cy="3" r="1.1"/><circle cx="10" cy="3" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="13" r="1.1"/><circle cx="10" cy="13" r="1.1"/></symbol>
         <symbol id="icon-ellipsis" viewBox="0 0 16 16" stroke="none" fill="currentColor"><circle cx="3" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="13" cy="8" r="1.2"/></symbol>
         <!-- lucide-static 1.96.0, see docs/LUCIDE-LICENSE.md -->
+        <symbol id="icon-lucide-circle-gauge" viewBox="0 0 24 24"><path d="M15.6 2.7a10 10 0 1 0 5.7 5.7" /><circle cx="12" cy="12" r="2" /><path d="M13.4 10.6 19 5" /></symbol>
         <symbol id="icon-lucide-git-branch" viewBox="0 0 24 24"><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></symbol>
         <symbol id="icon-lucide-tag" viewBox="0 0 24 24"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z" /><circle cx="7.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
         <symbol id="icon-lucide-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></symbol>
@@ -1373,7 +1375,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <div class="toolbar">
             <span id="history-save-status" role="status">${historyEnabled ? 'Historial activado' : 'Historial desactivado'}</span>
             <div id="usage-warning" class="quota-alert" hidden>
-                <span class="quota-alert-icon" tabindex="0" role="img" aria-label="Cuota" aria-describedby="quota-tooltip">${icon("usage")}<span id="quota-badge-count" aria-hidden="true"></span></span>
+                <span class="quota-alert-icon" tabindex="0" role="img" aria-label="Cuota" aria-describedby="quota-tooltip">${icon("lucide-circle-gauge")}<span id="quota-badge-count" aria-hidden="true"></span></span>
                 <div id="quota-tooltip" role="tooltip"></div>
             </div>
             <button id="new" class="quiet" type="button" aria-label="Nueva conversaci&#243;n" data-tooltip="Nueva conversaci&#243;n">${icon("compose")}</button>
@@ -1513,9 +1515,6 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     <input id="history-search" type="search" placeholder="Buscar conversaciones" aria-label="Buscar conversaciones">
                     <button id="clear-history-search" class="quiet" type="button" aria-label="Limpiar b&#250;squeda" data-tooltip="Limpiar b&#250;squeda (Esc)" hidden>${icon("close")}</button>
                 </div>
-                <div class="history-filters">
-                    <button id="show-archived" class="quiet" type="button" aria-pressed="false">${icon("archive")}<span>Mostrar archivadas</span></button>
-                </div>
                 <div id="history-scroll">
                     <section class="history-section" aria-labelledby="project-history-title">
                         <div class="history-section-header">
@@ -1554,6 +1553,11 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                             ${icon("chevron")}<span>Ver todos los chats</span>
                         </button>
                     </section>
+                    <details id="archived-history-section" class="history-section" hidden>
+                        <summary class="quiet">${icon("archive")}<span>Conversaciones archivadas</span>${icon("chevron")}</summary>
+                        <div id="archived-project-history"></div>
+                        <div id="archived-global-history"></div>
+                    </details>
                 </div>
             </nav>
             <p id="history-save-error" class="chat-status" role="status"></p>

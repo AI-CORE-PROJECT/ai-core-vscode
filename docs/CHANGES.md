@@ -1,5 +1,12 @@
 # Changes
 
+## 0.6.2
+
+- Use the Lucide `circle-gauge` icon for quota in the top bar and show chat dates as `dd/mm/yyyy` after 24 hours.
+
+- Group archived chats in a collapsible section below global conversations and hide it when empty.
+- Separate history sections with spacing and keep borders on individual chat cards.
+
 ## 0.6.1
 
 - Align the icon and label in **Reintentar turno** and give the button spacing above the composer.

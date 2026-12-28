@@ -117,7 +117,7 @@ async function chat(provider) {
         check(get('quota-badge-count').textContent === '42 créditos', 'extra credits in toolbar');
         updateQuotaBadge([{ kind: 'long', usedPercent: 40 }, wallet], true, provider);
         check(!usage.hidden && get('quota-badge-count').hidden &&
-            usage.querySelector('use').getAttribute('href') === '#icon-usage', 'included quota uses plain icon');
+            usage.querySelector('use').getAttribute('href') === '#icon-lucide-circle-gauge', 'included quota uses the Lucide circle gauge');
         renderQuota({ windows: [{ kind: 'short', usedPercent: 39 }] });
         const quotaTrack = get('usage-windows').querySelector('.quota-preview-bar');
         check(quotaTrack.offsetHeight === 5 && quotaTrack.offsetWidth === quotaTrack.parentElement.clientWidth &&
@@ -187,6 +187,22 @@ async function chat(provider) {
         globalChat.click();
         send({ type: 'global-history-list', revision: globalHistoryRevision - 1, entries: [] });
         check(globalChat.isConnected, 'outdated global search results are ignored');
+        const archive = get('archived-history-section');
+        check(globalSection.nextElementSibling === archive && archive.hidden, 'empty archive is hidden below global chats');
+        send({ type: 'global-history-list', revision: globalHistoryRevision, archivedEntries: [{
+            id: 'outside-archive', title: 'Archived sample', workspace: { uri: 'file:///sample-workspace', name: 'Sample workspace' },
+            providerName: 'Codex', archived: true, updatedAt: new Date(2024, 1, 3, 12).getTime(),
+        }] });
+        const archivedGlobalCard = get('archived-global-history').querySelector('.history-open');
+        check(!archive.hidden && !archive.open && !archivedGlobalCard.getClientRects().length &&
+            !globalSection.contains(archivedGlobalCard), 'archived global chats are collapsed in their own section');
+        archive.querySelector('summary').click();
+        check(archive.open && archivedGlobalCard.getClientRects().length && archivedGlobalCard.textContent.includes('03/02/2024'),
+            'archive disclosure shows the archived global chat with a day/month/year date');
+        archive.querySelector('summary').click();
+        check(!archive.open && !archivedGlobalCard.getClientRects().length, 'archive disclosure closes');
+        send({ type: 'global-history-list', revision: globalHistoryRevision, entries: [] });
+        check(archive.hidden, 'archive is hidden when no archived global result remains');
         saveHistory();
         check(get('history-save-status').textContent === 'Guardando historial…', 'history status saving');
         send({ type: 'history-save-error', revision: historyRevision, error: 'Error de prueba' });
@@ -248,7 +264,7 @@ async function chat(provider) {
         check(input.value === draft.text, 'original draft preserved');
         const switchId = 'fixture-provider-switch';
         conversations.set(switchId, {
-            title: 'Synthetic provider switch', provider, resumeId: 'old-session',
+            title: 'Synthetic provider switch', provider, resumeId: 'old-session', updatedAt: Date.now() - 60 * 60 * 1000,
             records: [{ role: 'assistant', text: 'Synthetic reply' }],
         });
         drafts.set(switchId, { provider, text: 'Synthetic draft', attachments: [], files: [] });
@@ -256,6 +272,15 @@ async function chat(provider) {
         const providerCard = [...get('history').children].find(row => row.textContent.includes('Synthetic provider switch'));
         check(providerCard.querySelector('.history-meta').textContent.includes(conversationProviderNames[provider]),
             'project card identifies its provider');
+        check(providerCard.querySelector('.history-date').textContent === 'hace 1 hora',
+            'recent project chat shows relative time');
+        toggleConversationFlag(switchId, 'archived');
+        const archivedProject = get('archived-project-history');
+        check(!archive.hidden && archivedProject.textContent.includes('Synthetic provider switch') &&
+            !get('history').textContent.includes('Synthetic provider switch'), 'archiving moves the project chat out of the main list');
+        toggleConversationFlag(switchId, 'archived');
+        check(archive.hidden && get('history').textContent.includes('Synthetic provider switch'),
+            'unarchiving returns the project chat and hides the empty archive');
         send({ type: 'agent-chosen', provider: destination, source: switchId, switchProvider: true });
         send({ type: 'account-profile', provider: destination, name: destination, status: 'connected' });
         const switched = conversations.get(switchId);
