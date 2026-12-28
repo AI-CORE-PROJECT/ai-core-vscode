@@ -113,4 +113,11 @@ async function linkPreview(target) {
         'data:' + thumbnail.type + ';base64,' + thumbnail.body.toString('base64') };
 }
 
-module.exports = { linkPreview };
+async function remoteImagePreview(target) {
+    const url = previewUrl(target);
+    if (!url) return;
+    const image = await requestPreview(url, imageTypes, 2 * 1024 * 1024, AbortSignal.timeout(4500));
+    if (image?.body.length) return 'data:' + image.type + ';base64,' + image.body.toString('base64');
+}
+
+module.exports = { linkPreview, remoteImagePreview };

@@ -35,7 +35,7 @@ async function review(root) {
         window: { showTextDocument: vscode.window.showTextDocument,
         showWarningMessage: async (_, options, action) => options.modal && action,
         showInformationMessage() {} } };
-    const run = registerTurnReview(host, context);
+    const run = registerTurnReview(host, context, openFileLink, () => {});
     async function verifyDiff(item, original, modified, historical = false) {
         await run({ files: [item], action: 'file', path: item.originalPath ?? item.path, historical });
         for (let i = 0; i < 40; i++) {
@@ -93,7 +93,8 @@ async function chat(provider) {
         const provider = '${provider}';
         const id = 'thread';
         const draft = { provider, text: 'áéíóú', attachments: [], files: [] };
-        const entry = { provider, title: 'Sample', records: [{ role: 'user', text: 'test', id: 'm' }] };
+        const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQaSkEAAIBASL8gNsMAAAAAElFTkSuQmCC';
+        const entry = { provider, title: 'Sample', records: [{ role: 'user', text: 'test', id: 'm', images: [photo] }] };
         send({ type: 'account-profile', provider, name: provider, status: 'connected', plan: 'plus' });
         send({ type: 'history-load', entries: [[id, entry]], persistent: true,
             recovery: { drafts: [[id, draft]], queues: [[id, { items: [{ ...draft }] }]],
@@ -161,6 +162,19 @@ async function chat(provider) {
         settingsDialog.style.removeProperty('width');
         openConversation(id);
         check(input.value === draft.text, 'draft');
+        for (let reopen = 0; reopen < 2; reopen++) {
+            const photoButton = transcript.querySelector('.user-message .image-zoom-trigger');
+            check(photoButton?.querySelector('img')?.src === photo, 'restored photo in the transcript');
+            photoButton.click();
+            check(get('image-zoom').open && get('image-zoom-preview').src === photo, 'click opens restored photo');
+            await get('image-zoom-preview').decode();
+            get('image-zoom-close').click();
+            check(!get('image-zoom').open, 'photo dialog closes');
+            openConversation(undefined);
+            openConversation(id);
+            check(input.value === draft.text && transcript.textContent.includes('Partial'),
+                'switching keeps the draft and recovered reply');
+        }
         get('find-chat').click();
         get('chat-find-input').value = 'synthetic-no-match';
         get('chat-find-input').dispatchEvent(new Event('input'));

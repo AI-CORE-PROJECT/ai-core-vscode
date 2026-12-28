@@ -253,6 +253,8 @@ const translations = {
     "Facturación de API": ["API billing", "API 账单"],
     "· Abrir en el navegador": ["· Open in browser", "· 在浏览器中打开"],
     "Puedes gestionar esta cuenta. Espera al cierre del turno para cambiar el proveedor del chat.": ["You can manage this account. Wait for the turn to finish before switching providers.", "可管理此账户。请等待本回合结束后再切换提供商。"],
+    "Cargar imagen externa": ["Load external image", "加载外部图像"],
+    "Cargando vista previa…": ["Loading preview…", "正在加载预览…"],
     "Vista previa de imagen": ["Image preview", "图片预览"],
     "Ampliar imagen": ["Enlarge image", "放大图片"],
     "Ampliar imagen:": ["Enlarge image:", "放大图片："],

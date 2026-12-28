@@ -133,3 +133,41 @@ test('a worktree starts at HEAD on its own branch and leaves local edits in plac
     assert.equal(readFileSync(join(target, 'example.txt'), 'utf8'), 'original');
     assert.equal(readFileSync(join(repo, 'example.txt'), 'utf8'), 'pending');
 });
+
+test('local history round-trips older records, new photos, and shared photos without counting image bytes as text', () => {
+    const { packHistory, unpackHistory } = require('../src/chat-history');
+    const old = ['old', { records: [{ id: 'earlier', role: 'user', text: 'Older message' }] }];
+    const image = (format, value) => 'data:image/' + format + ';base64,' + value.repeat(6400000);
+    const photos = [image('png', 'A'), image('jpeg', 'B'), image('webp', 'C')];
+    const entries = [old, ['new', { records: [
+        { id: 'prompt', role: 'user', text: '', images: photos },
+        { id: 'reply', role: 'assistant', text: 'Saved answer' },
+        { id: 'another-prompt', role: 'user', text: 'Again', images: [photos[0]] },
+    ] }]];
+    const snapshot = JSON.parse(JSON.stringify(packHistory(entries)));
+    assert.deepEqual(unpackHistory({ entries: [old] }), [old]);
+    assert.deepEqual(snapshot.images, photos);
+    assert.deepEqual(snapshot.entries[1][1].records[0].imageIndexes, [0, 1, 2]);
+    assert.deepEqual(unpackHistory(snapshot), entries);
+    assert.throws(() => unpackHistory({ ...snapshot, images: [] }), /unavailable/);
+});
+
+test('large pending images survive recovery while the queue stays paused', () => {
+    const { recoveryWithinLimit } = require('../src/chat-history');
+    const attachments = ['A', 'B', 'C'].map(value => ({
+        name: 'fixture.png', url: 'data:image/png;base64,' + value.repeat(6400000),
+    }));
+    const first = session();
+    first.restoreSession();
+    first.attachments = attachments;
+    first.followUps.set('one', { items: [{ text: 'Queued', attachments }] });
+    first.flushRecovery();
+    const [saved] = first.messages;
+    assert.ok(recoveryWithinLimit(saved.state));
+    const restored = session();
+    restored.restoreSession(JSON.parse(JSON.stringify(saved.state)));
+    assert.deepEqual(restored.drafts.get('one').attachments, attachments);
+    assert.deepEqual(restored.followUps.get('one').items[0].attachments, attachments);
+    assert.ok(restored.followUps.get('one').paused);
+    assert.equal(restored.messages.length, 0);
+});

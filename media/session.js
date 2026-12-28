@@ -24,19 +24,7 @@ function flushRecovery() {
         partial: busy ? turnItems.filter(item => item.role === 'assistant').map(item => item.text).join('\n') : '',
     } : undefined;
     const state = historyPersistent ? { drafts: [...pending], queues: [...followUps], running } : null;
-    let json = JSON.stringify(state);
-    if (json.length > 16000000) {
-        // Keep the text, but require a new attachment before a queued prompt can run.
-        const reduce = item => {
-            if (!item.attachments?.length && !item.files?.length) return item;
-            return { ...item, attachments: [], files: [], missingAttachments: true };
-        };
-        state.drafts = state.drafts.map(([id, draft]) => [id, reduce(draft)]);
-        state.queues = state.queues.map(([id, queue]) => [id, { ...queue, items: queue.items.map(reduce) }]);
-        if (state.running) state.running = { ...running, submission: reduce(running.submission) };
-        json = JSON.stringify(state);
-        if (json !== lastRecovery) showError('La sesión es demasiado grande. Los adjuntos pendientes no se guardarán.');
-    }
+    const json = JSON.stringify(state);
     if (json === lastRecovery) return;
     lastRecovery = json;
     vscode.postMessage({ type: 'session-save', state });

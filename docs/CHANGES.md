@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Photos in sent messages open in the image viewer and restore with local history. Recovery preserves pending photo attachments and keeps restored queues paused.
+
+- Chat renders nested lists and quotes, task checkboxes, aligned tables, LaTeX, Mermaid previews and collapsible sections. External HTTPS image previews load on request.
+
 - The active command appears below the working status in the chat header for each turn.
 
 - Preferences add icons to General settings and show provider icons beside agent permissions.

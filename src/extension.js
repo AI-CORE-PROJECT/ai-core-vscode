@@ -11,7 +11,7 @@ const { createInteractions } = require('./interaction');
 const { turnNotification, showWindowsToast } = require('./notifications');
 const { CodexChat, permissionModes } = require('./codex-chat');
 const { codexQuotaWindows, readCodexAccount, readCodexUsage, readClaudeAccount, readCopilotAccount, readCopilotUsage } = require('./accounts');
-const { linkPreview } = require('./link-preview');
+const { linkPreview, remoteImagePreview } = require('./link-preview');
 const { registerFileIcons } = require('./file-icons');
 const { loadToolCatalog } = require('./tool-catalog');
 const { catalog } = require('./capabilities');
@@ -20,7 +20,7 @@ const { Checkpoints, identity } = require('./checkpoints');
 const { createWorktree } = require('./worktree');
 const { registerTurnReview } = require('./turn-review');
 
-const imageData = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+const { isChatImage, packHistory, unpackHistory, recoveryWithinLimit } = require('./chat-history');
 
 const providers = {
     codex: { name: 'Codex', company: 'OpenAI', executable: 'codex', login: ['login'], logout: ['logout'], read: readCodexAccount, readQuota: readCodexUsage },
@@ -306,7 +306,11 @@ function activate(context) {
                 const css = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.css'));
                 const script = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.js'));
                 const logo = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'ai-core.svg'));
-                view.webview.options = { enableScripts: true, localResourceRoots: [media] };
+                const mathScript = vscode.Uri.file(require.resolve('katex/dist/katex.min.js'));
+                view.webview.options = {
+                    enableScripts: true,
+                    localResourceRoots: [media, vscode.Uri.joinPath(mathScript, '..')],
+                };
 
                 const fileIcons = registerFileIcons(vscode, view.webview);
                 const revisions = new Map();
@@ -723,7 +727,7 @@ function activate(context) {
                             .filter(Boolean).join('\n');
                         if (typeof message.conversation !== 'string' || message.conversation.length > 64 ||
                             !Array.isArray(images) || images.length > 4 || (!text && !images.length && !attachedContext) || text.length > 20000 ||
-                            !images.every(url => typeof url === 'string' && url.length <= 6990550 && imageData.test(url))) {
+                            !images.every(isChatImage)) {
                             publish({ type: 'done', error: uiText('Comprueba el mensaje y las imágenes adjuntas e inténtalo de nuevo.') });
                             return;
                         }
@@ -766,9 +770,26 @@ function activate(context) {
                             finally { activePreviews--; }
                         }
                         publish({ type: 'web-link-preview', id: message.id, preview });
-                    } else if (message?.type === 'image-preview') {
-                        if (!vscode.workspace.isTrusted || typeof message.id !== 'string' || message.id.length > 80) return;
-                        const url = await imagePreview(message.target).catch(() => undefined);
+                    } else if (message?.type === 'image-preview' || message?.type === 'mermaid-preview') {
+                        if (typeof message.id !== 'string' || message.id.length > 80) return;
+                        let url;
+                        if (typeof message.target === 'string') {
+                            try {
+                                if (message.type === 'mermaid-preview' && message.target.length <= 4000) {
+                                    const { renderMermaidSVG } = await import('beautiful-mermaid');
+                                    const svg = renderMermaidSVG(message.target);
+                                    url = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+                                } else if (message.type === 'image-preview' && vscode.workspace.isTrusted) {
+                                    if (!/^https:\/\//i.test(message.target)) {
+                                        url = await imagePreview(message.target);
+                                    } else if (activePreviews < 3) {
+                                        activePreviews++;
+                                        try { url = await remoteImagePreview(message.target); }
+                                        finally { activePreviews--; }
+                                    }
+                                }
+                            } catch { /* The original source or link stays available. */ }
+                        }
                         publish({ type: 'image-preview', id: message.id, url });
                     } else if (message?.type === 'turn-file-review') {
                         const reverting = ['revert', 'file-revert', 'redo', 'file-redo'].includes(message.action);
@@ -870,8 +891,7 @@ function activate(context) {
                         historyWrites = historyWrites.then(async () => {
                             const enabled = context.workspaceState.get('chatHistorySnapshot')?.persistent ??
                                 context.workspaceState.get('chatHistoryEnabled', true);
-                            const overflow = JSON.stringify(state ?? null).length > 16000000;
-                            if (overflow) throw new Error('Recovery limit exceeded');
+                            if (enabled && !recoveryWithinLimit(state)) throw new Error('Recovery limit exceeded');
                             await context.workspaceState.update('chatRecovery', enabled && state || undefined);
                         }).catch(() => publish({ type: 'session-error' }));
                     } else if (message?.type === 'history-load') {
@@ -884,7 +904,7 @@ function activate(context) {
                             if (!Array.isArray(snapshot.entries) || typeof snapshot.persistent !== 'boolean') {
                                 throw new Error('Invalid local history');
                             }
-                            const entries = structuredClone(snapshot.entries);
+                            const entries = unpackHistory(structuredClone(snapshot));
                             const restored = await checkpoints.restoredFiles(vscode);
                             for (const [, entry] of entries) {
                                 for (const record of entry.records ?? []) {
@@ -907,18 +927,22 @@ function activate(context) {
                         }
                     } else if (message?.type === 'history-save') {
                         const data = Array.isArray(message.entries) ? message.entries : [];
-                        if (JSON.stringify(data).length > 16000000) {
-                            publish({ type: 'history-save-error', revision: message.revision,
-                                error: uiText('El historial supera el l\u00edmite de almacenamiento local.') });
-                            return;
-                        }
                         const persistent = message.persistent === true;
                         historyWrites = historyWrites.then(async () => {
+                            let snapshot;
+                            try {
+                                snapshot = packHistory(persistent ? data : []);
+                            } catch (error) {
+                                publish({ type: 'history-save-error', revision: message.revision,
+                                    error: uiText(error instanceof RangeError ? 'El historial supera el límite de almacenamiento local.' :
+                                        'No se pudo guardar el historial local.') });
+                                return;
+                            }
                             if (!persistent) {
                                 await context.workspaceState.update('chatRecovery', undefined);
                                 await context.workspaceState.update('notificationTargets', undefined);
                             }
-                            await context.workspaceState.update('chatHistorySnapshot', { persistent, entries: persistent ? data : [],
+                            await context.workspaceState.update('chatHistorySnapshot', { ...snapshot, persistent,
                                 checkpoints: persistent ? checkpoints.snapshot(data) : [] });
                             if (context.workspaceState.get('chatHistory') !== undefined) {
                                 await context.workspaceState.update('chatHistory', undefined);
@@ -1054,7 +1078,7 @@ function activate(context) {
                     if (view.visible) publish({ type: 'interface-language', ...locale });
                 });
                 view.webview.html = render(css, script, logo, nonce, view.webview.cspSource, selected,
-                    ['language.js', 'file-icons.js', 'session.js', 'context.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name))), locale.language, locale.preference);
+                    [view.webview.asWebviewUri(mathScript), ...['language.js', 'file-icons.js', 'session.js', 'context.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name)))], locale.language, locale.preference);
                 view.onDidDispose(() => {
                     visibility.dispose();
                     if (languageView === view.webview) languageView = undefined;

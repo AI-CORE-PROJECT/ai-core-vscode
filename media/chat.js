@@ -852,24 +852,52 @@ function appendVerifiedLink(container, label, target, web, proseLabel = false) {
 }
 
 function addImageArtifact(body, label, target, loadPreview) {
-    if (!/\.(?:png|jpe?g|gif|webp)$/i.test(target) || /^[a-z]+:\/\//i.test(target)) return false;
+    const remote = /^https:\/\//i.test(target);
+    if (!remote && (!/\.(?:png|jpe?g|gif|webp)$/i.test(target) || /^[a-z]+:\/\//i.test(target))) return false;
     const figure = document.createElement('figure');
     figure.className = 'reply-artifact';
     const caption = document.createElement('figcaption');
-    if (!addInlineLink(caption, target, target)) return false;
+    if (!addInlineLink(caption, remote && label ? label : target, target, { proseLabel: remote })) return false;
     const status = document.createElement('p');
     status.className = 'image-preview-status';
     status.textContent = label || uiText('Vista previa de imagen');
     figure.append(caption, status);
     body.append(figure);
-    if (loadPreview) requestImageArtifact({ figure, label, status, target });
+    const preview = { figure, label, status, target };
+    if (loadPreview && remote) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'quiet';
+        button.textContent = uiText('Cargar imagen externa');
+        button.addEventListener('click', () => {
+            status.textContent = uiText('Cargando vista previa…');
+            requestImageArtifact(preview);
+        });
+        status.replaceChildren(button);
+    } else if (loadPreview) requestImageArtifact(preview);
     return true;
+}
+
+function addDiagramArtifact(pre, source) {
+    const figure = document.createElement('figure');
+    figure.className = 'reply-artifact mermaid-preview';
+    const details = document.createElement('details');
+    details.open = true;
+    const summary = document.createElement('summary');
+    summary.textContent = 'Mermaid';
+    const status = document.createElement('p');
+    status.className = 'image-preview-status';
+    status.hidden = true;
+    pre.before(figure);
+    details.append(summary, pre);
+    figure.append(status, details);
+    requestImageArtifact({ figure, label: 'Mermaid', status, target: source, details });
 }
 
 function requestImageArtifact(preview) {
     const id = crypto.randomUUID();
     artifactPreviews.set(id, preview);
-    vscode.postMessage({ type: 'image-preview', id, target: preview.target });
+    vscode.postMessage({ type: preview.details ? 'mermaid-preview' : 'image-preview', id, target: preview.target });
 }
 
 function zoomableImage(image) {
@@ -890,7 +918,9 @@ function zoomableImage(image) {
 }
 
 get('image-zoom-close').addEventListener('click', () => get('image-zoom').close());
-get('image-zoom').addEventListener('close', () => get('image-zoom-preview').removeAttribute('src'));
+get('image-zoom').addEventListener('close', event => {
+    if (!event.currentTarget.open) get('image-zoom-preview').removeAttribute('src');
+});
 
 const artifactPreviews = new Map();
 
@@ -906,7 +936,14 @@ function addMessage(author, text, images = [], target = transcript) {
     if (fromUser) appendInline(body, text, false);
     else body.textContent = text;
     content.append(body);
-    for (const url of images) content.append(thumbnail({ url, name: uiText('Imagen adjunta') }));
+    if (images.length) {
+        const gallery = document.createElement('div');
+        gallery.className = 'message-images';
+        for (const url of images) {
+            gallery.append(zoomableImage(thumbnail({ url, name: uiText('Imagen adjunta') })));
+        }
+        content.append(gallery);
+    }
     article.append(content);
     target.append(article);
     return { article, content, body, text };
@@ -1268,7 +1305,7 @@ function saveHistory() {
     const entries = persistent ? [...conversations].filter(([, entry]) => entry.records.length && !entry.storedThreadId)
         .map(([id, { runtimeId, records, ...entry }]) => [id, {
             ...entry,
-            records: records.map(({ images, context, detail, changes, ...record }) => {
+            records: records.map(({ context, detail, changes, ...record }) => {
                 if (record.label === 'Estado del turno') return { ...record, detail };
                 if (!changes) return record;
                 return { ...record, changes: changes.map(({ path, key, resolvedPath, displayPath, added, removed, operation, observed, checkpoint }) =>
@@ -2018,6 +2055,7 @@ function openConversation(id, removing = false, targetTurn) {
         showTranscript();
     }
     showTurnResult();
+    flushRecovery();
     if (id) input.focus({ preventScroll: true });
     else get('history-search').focus({ preventScroll: true });
 }
@@ -2708,7 +2746,7 @@ window.addEventListener('message', ({ data }) => {
                     const latestRecord = records.at(-1);
                     if (latestRecord?.completion?.unread) {
                         pendingResults.set(id, { id: latestRecord.completion.turn_id });
-                        backgroundTurnResults.set(id, uiText(latestRecord.status.split(' · ')[0]));
+                        backgroundTurnResults.set(id, uiText((latestRecord.status ?? '').split(' · ')[0]));
                     }
                     let promptIndex;
                     for (const [index, record] of records.entries()) {
@@ -2955,7 +2993,10 @@ window.addEventListener('message', ({ data }) => {
                 }, { once: true });
                 image.alt = preview.label || uiText('Imagen generada');
                 const trigger = zoomableImage(image);
-                image.addEventListener('load', () => { preview.status.hidden = true; }, { once: true });
+                image.addEventListener('load', () => {
+                    preview.status.hidden = true;
+                    if (preview.details) preview.details.open = false;
+                }, { once: true });
                 image.addEventListener('error', () => { trigger.remove(); failed(); }, { once: true });
                 preview.figure.prepend(trigger);
                 image.src = data.url;

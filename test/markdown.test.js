@@ -79,3 +79,86 @@ test('Git mentions and inline references render Lucide icons', () => {
         'src/chat.js',
     ]);
 });
+
+test('Rich replies render the sample structure and keep HTML attributes inert', () => {
+    const source = readFileSync(join(__dirname, '../media/markdown.js'), 'utf8');
+    const formulas = [];
+    const images = [];
+    const diagrams = [];
+    const render = vm.runInNewContext(source + '\nrenderReply', {
+        artifactPreviews: new Map(),
+        document: { createElement: node },
+        uiText: value => value,
+        addInlineLink: () => false,
+        katex: { render: (tex, element, options) => formulas.push([tex, options.displayMode, options.trust]) },
+        addImageArtifact: (...args) => images.push(args),
+        addDiagramArtifact: (...args) => diagrams.push(args),
+    });
+    const body = node('div');
+    render(body, [
+        '***Bold italic*** and \\(x^2\\)',
+        '',
+        '> Quote',
+        '> > Nested',
+        '',
+        '1. First',
+        '2. Second',
+        '   - Nested item',
+        '3. Third',
+        '',
+        '- [x] Done',
+        '- [ ] Pending',
+        '',
+        '| Left | Center | Right |',
+        '| --- | :---: | ---: |',
+        '| A | B | 1 |',
+        '',
+        '![Example](https://example.com/image.png)',
+        '',
+        '\\[',
+        '\\frac{1}{2}',
+        '\\]',
+        '',
+        '```mermaid',
+        'flowchart LR',
+        '  A --> B',
+        '```',
+        '',
+        '<details>',
+        '<summary>More</summary>',
+        '',
+        'Hidden **content**',
+        '',
+        '</details>',
+        '',
+        '<details onclick="run()">',
+    ].join('\n'));
+    const [paragraph, quote, ordered, tasks, table, display, pre, details, html] = body.children;
+    assert.equal(paragraph.children.find(child => child.tag === 'strong').children[0].tag, 'em');
+    assert.equal(quote.children[1].tag, 'blockquote');
+    assert.equal(ordered.children.length, 3);
+    assert.equal(ordered.children[1].children.find(child => child.tag === 'ul').textContent, 'Nested item');
+    assert.deepEqual(tasks.children.map(item => item.children[0].checked), [true, false]);
+    assert.ok(tasks.children.every(item => item.children[0].disabled));
+    const header = table.children[0].children[0].children[0];
+    assert.deepEqual(header.children.map(cell => cell.dataset.align), ['left', 'center', 'right']);
+    assert.equal(display.className, 'math-source math-block');
+    assert.deepEqual(formulas, [['x^2', false, false], ['\\frac{1}{2}', true, false]]);
+    assert.equal(pre.tag, 'pre');
+    assert.deepEqual(diagrams, [[pre, 'flowchart LR\n  A --> B']]);
+    assert.deepEqual(images[0].slice(1), ['Example', 'https://example.com/image.png', true]);
+    assert.equal(details.tag, 'details');
+    assert.equal(details.children[0].tag, 'summary');
+    assert.equal(details.children[1].textContent, 'Hidden content');
+    assert.equal(html.textContent, '<details onclick="run()">');
+});
+
+test('The bundled renderers produce MathML and SVG for the chat sample', async () => {
+    const katex = require('katex');
+    const { renderMermaidSVG } = await import('beautiful-mermaid');
+    assert.match(katex.renderToString('\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}',
+        { output: 'mathml', displayMode: true, trust: false }), /<mfrac>/);
+    const svg = renderMermaidSVG('flowchart LR\n A[Inicio] --> B{\u00bfSe ve el diagrama?}\n B -->|S\u00ed| C[Mermaid renderizado]');
+    assert.match(svg, /<svg\b/);
+    assert.match(svg, /Mermaid renderizado/);
+});

@@ -86,6 +86,8 @@ La salida de Codex es un flujo de eventos del agente. En un mismo turno, Codex p
 
 - Las respuestas y los planes usan Markdown con encabezados, listas, énfasis y tablas.
 - Las rutas y líneas pueden aparecer como enlaces al espacio de trabajo. En CLI pueden verse marcas de cita sin interpretar, como `:codex-file-citation{...}`.
+- El hilo muestra listas y citas anidadas, casillas de tareas, tablas con alineación por columna, fórmulas LaTeX y secciones plegables con `details` y `summary`. Los diagramas Mermaid compatibles ofrecen una vista ampliable y acceso al código fuente.
+- Para previsualizar una imagen HTTPS, selecciona **Cargar imagen externa**. La vista previa requiere un espacio de trabajo de confianza y admite PNG, JPEG, GIF y WebP de menos de 2 MiB.
 - AI-CORE permite exportar una conversación a Markdown o JSON. Codex CLI puede conservar varios turnos en registros JSONL bajo `~/.codex/sessions/`.
 
 ### Código y cambios en archivos
@@ -109,7 +111,7 @@ The sidebar opens on the selected provider's history. The transcript scrolls ind
 
 Use the back button or **Alt+Left** to return to the list. The history keeps its filters and scroll position. A response keeps running in its original thread, where you can reopen it to see progress. The history card for the active turn shows **Detener**. If filters hide that card, the action is available below the search filters. The sidebar accepts one generation at a time.
 
-Transcript positions last for the sidebar session. Local history also saves drafts and pending messages, including attachments. After a restart, review the paused queue before selecting **Reanudar cola**. An unsent draft from a new thread appears under **Borradores sin enviar**. Use a conversation's menu to rename, pin, archive, duplicate, export to Markdown or JSON, or delete it after confirmation. The local history card menu offers rename, pin, archive, duplicate and delete. Each card shows a two-line plain-text preview, a relative date with the exact timestamp on hover, and any queue or activity state. The list shows its result count. Use **Esc** or the clear button to reset the search.
+Select a photo in a message to open it at a larger size. Local history saves photos sent in AI-CORE along with the transcript, drafts and pending messages. Transcript positions last for the sidebar session. After a restart, review the paused queue before selecting **Reanudar cola**. An unsent draft from a new thread appears under **Borradores sin enviar**. Use a conversation's menu to rename, pin, archive, duplicate, export to Markdown or JSON, or delete it after confirmation. The local history card menu offers rename, pin, archive, duplicate and delete. Each card shows a two-line plain-text preview, a relative date with the exact timestamp on hover, and any queue or activity state. The list shows its result count. Use **Esc** or the clear button to reset the search.
 
 AI-CORE loads saved conversations for the selected provider when the sidebar opens. **Guardar historial local** is enabled by default for a workspace without a saved preference. Change it in **Ajustes** and select **Guardar cambios**.
 
