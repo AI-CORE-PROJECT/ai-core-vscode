@@ -1597,7 +1597,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             <div id="welcome" aria-hidden="true" hidden><img src="${logo}" alt=""></div>
             <div id="compose-area" class="compose-area" hidden>
                 <p id="chat-error" role="status" hidden></p>
-                <button id="retry" class="quiet" type="button" hidden>${icon("refresh")} Reintentar turno</button>
+                <button id="retry" class="secondary" type="button" hidden>${icon("refresh")}<span>Reintentar turno</span></button>
                 <section id="composer-file-review" class="composer-file-review" aria-label="Archivos modificados" hidden>
                     <div class="composer-file-header">
                         <button id="composer-file-toggle" class="composer-file-toggle quiet" type="button" aria-controls="composer-file-body" aria-expanded="true">

@@ -639,6 +639,15 @@ main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-wi
 .notice-actions button:enabled:hover { background: var(--vscode-toolbar-hoverBackground, var(--surface-muted)); }
 .notice-actions .notice-primary:enabled:hover { background: var(--vscode-button-hoverBackground); }
 #chat-error { margin: 0 4px 6px; color: var(--vscode-errorForeground); }
+#retry {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 4px 6px;
+    max-width: calc(100% - 8px);
+    text-align: start;
+}
+#retry .ui-icon { flex: none; }
 #chat-find {
     display: flex;
     align-items: center;

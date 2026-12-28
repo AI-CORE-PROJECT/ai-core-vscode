@@ -659,7 +659,13 @@ async function chat(provider) {
         typeCommand(draft.text);
         turnResults.set(id, { error: 'Test failure', submission: { ...draft, text: 'retry test' } });
         showTurnResult();
-        get('retry').click();
+        const retryButton = get('retry');
+        const retryIcon = retryButton.querySelector('.ui-icon').getBoundingClientRect();
+        const retryLabel = retryButton.querySelector('span:last-child').getBoundingClientRect();
+        check(!retryButton.hidden && retryIcon.right < retryLabel.left &&
+            Math.abs((retryIcon.top + retryIcon.bottom) - (retryLabel.top + retryLabel.bottom)) < 2,
+            'retry button aligns the icon and label on the same row');
+        retryButton.click();
         check(submitting && turnConversation === id && previousSubmission.text === 'retry test' &&
             input.value === draft.text, 'retry sends directly and preserves draft');
         send({ type: 'sent', text: 'retry test', images: [] });

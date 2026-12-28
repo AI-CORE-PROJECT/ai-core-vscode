@@ -1,5 +1,9 @@
 # Changes
 
+## 0.6.1
+
+- Align the icon and label in **Reintentar turno** and give the button spacing above the composer.
+
 ## 0.6.0
 
 - Show control hints and running commands in themed Webview tooltips with wrapped text.
