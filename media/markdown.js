@@ -94,7 +94,16 @@ function appendInline(container, text, format = true) {
             if (/^[^<>\r\n]+\.[\w-]+(?::L?\d+|#L\d+)$/i.test(value) && addInlineLink(container, value, value, true)) continue;
             const code = document.createElement('code');
             code.textContent = value;
-            container.append(code);
+            const branch = /^(?:main|master|(?:origin|upstream|refs\/(?:heads|remotes))\/[\w./-]+)$/.test(value);
+            const commit = /^[0-9a-f]{7,40}$/i.test(value) && /[a-f]/i.test(value);
+            if (branch || commit) {
+                const reference = document.createElement('span');
+                reference.className = 'git-reference';
+                reference.append(icon(branch ? 'lucide-git-branch' : 'lucide-tag'), code);
+                container.append(reference);
+            } else {
+                container.append(code);
+            }
         } else if (format && token.startsWith('**') && token.endsWith('**') && token.length > 4) {
             const strong = document.createElement('strong');
             appendInline(strong, token.slice(2, -2));

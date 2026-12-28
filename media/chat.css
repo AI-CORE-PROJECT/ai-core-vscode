@@ -1788,6 +1788,14 @@ button.activity-copy:has(.ui-icon) {
 .message-body tbody tr:hover { background-color: var(--vscode-list-hoverBackground); }
 .prose-icon { display: inline-flex; vertical-align: -.16em; color: var(--text-secondary); }
 .prose-icon .ui-icon { width: 1.12em; height: 1.12em; stroke-width: 2; }
+.git-reference > .ui-icon {
+    width: 1.12em;
+    height: 1.12em;
+    margin-inline-end: .25em;
+    vertical-align: -.16em;
+    color: var(--text-secondary);
+    stroke-width: 2;
+}
 .prose-icon[data-tone="success"] { color: var(--vscode-testing-iconPassed, var(--vscode-gitDecoration-addedResourceForeground)); }
 .prose-icon[data-tone="error"] { color: var(--vscode-errorForeground); }
 .prose-icon[data-tone="warning"] { color: var(--vscode-editorWarning-foreground); }

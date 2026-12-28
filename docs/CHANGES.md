@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Chat adds Lucide branch and tag icons to inline Git branch references and commit hashes.
+
 ## 0.4.5
 
 - Windows notifications use the project folder name as their title and show the result or message in the body.
