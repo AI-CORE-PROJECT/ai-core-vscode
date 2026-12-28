@@ -17,7 +17,7 @@ const { loadToolCatalog } = require('./tool-catalog');
 const { catalog } = require('./capabilities');
 const { ClaudeChat, CopilotChat, claudeModes, copilotApprovalFlags } = require('./provider-chat');
 const { Checkpoints, identity } = require('./checkpoints');
-const { createWorktree } = require('./worktree');
+const { createWorktree, gitTrackedFiles } = require('./worktree');
 const { registerTurnReview } = require('./turn-review');
 
 const { isChatImage, packHistory, unpackHistory, recoveryWithinLimit } = require('./chat-history');
@@ -433,6 +433,7 @@ function activate(context) {
                 const checkpoints = new Checkpoints(saved?.persistent ? saved.checkpoints : []);
                 let revertingFiles = false;
                 let requestedTurnDirectory;
+                let requestedTrackedFiles;
                 let completionTimer;
                 let storedCodexThreads = new Map();
                 const chats = new Map();
@@ -458,9 +459,10 @@ function activate(context) {
                     const turn = activeTurn;
                     if (!turn || disposed || uri.scheme !== 'file' || !vscode.workspace.getWorkspaceFolder(uri) ||
                         /(?:^|[\\/])(?:\.git|node_modules)(?:[\\/]|$)/i.test(uri.fsPath)) return;
+                    const key = changeKey(turn.directory, uri.fsPath);
+                    if (!turn.trackedFiles.has(key)) return;
                     if (operation !== 'delete' && !(await stat(uri.fsPath).catch(() => undefined))?.isFile()) return;
                     if (disposed || activeTurn !== turn) return;
-                    const key = changeKey(turn.directory, uri.fsPath);
                     if (turn.observed.size >= 1000 && !turn.observed.has(key)) return;
                     const previous = turn.observed.get(key);
                     if (previous === 'add' && operation === 'update') operation = 'add';
@@ -524,6 +526,7 @@ function activate(context) {
                         if (event.type === 'sent') activeTurn = {
                             startedAt: Date.now(), approvals: 0, observed: new Map(), confirmed: new Map(), tools: new Map(),
                             directory: requestedTurnDirectory ?? cwd,
+                            trackedFiles: requestedTrackedFiles ?? new Set(),
                         };
                         if (event.type === 'done') interactions.cancel();
                         if (event.type === 'done' && activeTurn) {
@@ -549,7 +552,7 @@ function activate(context) {
                                 ...change, key: changeKey(activeTurn.directory, change.path),
                                 displayPath: displayChangePath(activeTurn.directory, change.path),
                                 resolvedPath: resolve(activeTurn.directory, change.path),
-                            })),
+                            })).filter(change => activeTurn.trackedFiles.has(change.key)),
                         };
                         if (activeTurn && event.type === 'activity') {
                             if (event.changes) activeTurn.tools.set(event.item, event.changes);
@@ -883,7 +886,14 @@ function activate(context) {
                             requestedTurnDirectory = (selected === 'codex' && storedCodexThreads.get(message.storedThreadId)) ||
                                 workspaceDirectory();
                             preparing = true;
-                            baseline = await checkpoints.begin(vscode, requestedTurnDirectory).catch(() => undefined);
+                            const directories = new Set([requestedTurnDirectory, ...(vscode.workspace.workspaceFolders ?? [])
+                                .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath)]);
+                            const [capturedBaseline, trackedLists] = await Promise.all([
+                                checkpoints.begin(vscode, requestedTurnDirectory).catch(() => undefined),
+                                Promise.all([...directories].map(directory => gitTrackedFiles(directory).catch(() => []))),
+                            ]);
+                            baseline = capturedBaseline;
+                            requestedTrackedFiles = new Set(trackedLists.flat().map(path => changeKey(requestedTurnDirectory, path)));
                             preparing = false;
                             if (disposed || !vscode.workspace.isTrusted) throw new Error('Workspace unavailable');
                             await currentChat().send(

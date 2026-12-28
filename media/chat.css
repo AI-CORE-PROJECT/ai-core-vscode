@@ -146,6 +146,12 @@ main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-wi
 #chat { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
 #recent { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 8px; }
 #history-scroll { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+section.history-section {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+}
 .history-section + .history-section {
     margin-block-start: 12px;
     padding-block-start: 12px;

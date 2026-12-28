@@ -1,5 +1,10 @@
 # Changes
 
+## 0.6.5
+
+- Limit turn file reviews to files tracked by Git at the start of the turn.
+- Remove the outer frames from the project and global conversation lists while retaining section dividers and individual card borders.
+
 ## 0.6.4
 
 - Move the date filter into a themed dialog opened from history search, divide history sections with horizontal rules, and align badge order across chat cards.

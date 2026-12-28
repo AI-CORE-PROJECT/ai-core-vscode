@@ -134,6 +134,20 @@ test('a worktree starts at HEAD on its own branch and leaves local edits in plac
     assert.equal(readFileSync(join(repo, 'example.txt'), 'utf8'), 'pending');
 });
 
+test('the turn Git inventory excludes untracked and ignored files', async t => {
+    const repo = await mkdtemp(join(tmpdir(), 'ai-core-git-inventory-'));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    const git = (...args) => require('node:child_process').execFileSync('git', args, { cwd: repo, windowsHide: true });
+    git('init', '-q');
+    await writeFile(join(repo, '.gitignore'), '*.vsix\n');
+    await writeFile(join(repo, 'sample file.txt'), 'tracked');
+    await writeFile(join(repo, 'sample.tmp'), 'untracked');
+    await writeFile(join(repo, 'sample.vsix'), 'ignored');
+    git('add', 'sample file.txt');
+    const { gitTrackedFiles } = require('../src/worktree');
+    assert.deepEqual(await gitTrackedFiles(repo), [join(repo, 'sample file.txt')]);
+});
+
 test('local history round-trips older records, new photos, and shared photos without counting image bytes as text', () => {
     const { packHistory, unpackHistory } = require('../src/chat-history');
     const old = ['old', { records: [{ id: 'earlier', role: 'user', text: 'Older message' }] }];

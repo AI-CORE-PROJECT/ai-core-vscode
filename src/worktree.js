@@ -1,7 +1,7 @@
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { randomUUID } = require('node:crypto');
-const { basename, dirname, join, relative } = require('node:path');
+const { basename, dirname, join, relative, resolve } = require('node:path');
 const { realpath } = require('node:fs/promises');
 
 const run = promisify(execFile);
@@ -22,4 +22,11 @@ async function createWorktree(folder, confirm) {
     return join(target, relative(root, cwd));
 }
 
-module.exports = { createWorktree };
+async function gitTrackedFiles(cwd) {
+    const { stdout } = await run('git', ['ls-files', '--cached', '-z'], {
+        cwd, windowsHide: true, timeout: 5000, maxBuffer: 32 * 1024 * 1024,
+    });
+    return stdout.split('\0').filter(Boolean).map(path => resolve(cwd, path));
+}
+
+module.exports = { createWorktree, gitTrackedFiles };

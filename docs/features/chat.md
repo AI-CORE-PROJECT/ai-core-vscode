@@ -184,7 +184,7 @@ captured tool output.
 
 ## Review modified files
 
-The composer previews up to three files for the current turn. Use **Mostrar más**
+The composer previews up to three files that Git tracked when the current turn began. Use **Mostrar más**
 to expand the list or use the header chevron to collapse the whole card. Known
 change types appear beside the filenames. Totals appear when every listed file
 has reliable line counts. **Ver diff parcial** opens the changes detected so far
