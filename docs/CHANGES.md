@@ -14,7 +14,7 @@
 
 - Chat displays one icon for consecutive symbols with the same meaning.
 
-- Chat adds Lucide branch and tag icons beside inline Git references. Table cells wrap to fit narrow panels.
+- Chat shows branch and commit icons inside inline Git references. Table cells wrap to fit narrow panels.
 
 ## 0.4.5
 

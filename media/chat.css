@@ -1795,20 +1795,22 @@ button.activity-copy:has(.ui-icon) {
 .message-body tbody tr:hover { background-color: var(--vscode-list-hoverBackground); }
 .prose-icon { display: inline-flex; vertical-align: -.16em; color: var(--text-secondary); }
 .prose-icon .ui-icon { width: 1.12em; height: 1.12em; stroke-width: 2; }
-.git-reference {
+.message-body .git-reference {
     display: inline-flex;
     align-items: flex-start;
-    gap: .25em;
+    gap: .35em;
     max-inline-size: 100%;
+    box-sizing: border-box;
 }
-.git-reference > code {
+.git-reference > span {
     min-inline-size: 0;
     overflow-wrap: anywhere;
 }
 .git-reference > .ui-icon {
+    flex: none;
     width: 1.12em;
     height: 1.12em;
-    margin-block-start: .22em;
+    margin-block-start: .17em;
     color: var(--text-secondary);
     stroke-width: 2;
 }

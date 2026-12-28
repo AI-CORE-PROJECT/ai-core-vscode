@@ -52,7 +52,7 @@ test('Adjacent equivalent status symbols share an icon within each message', () 
     assert.equal(body.textContent, ' Listo  Error  Aviso  Espera  ');
 });
 
-test('Git mentions and inline references render Lucide icons', () => {
+test('Branch and commit icons appear inside inline references', () => {
     const source = readFileSync(join(__dirname, '../media/markdown.js'), 'utf8');
     const render = vm.runInNewContext(source + '\nrenderReply', {
         document: { createElement: node },
@@ -64,17 +64,18 @@ test('Git mentions and inline references render Lucide icons', () => {
     const body = node('div');
     render(body, 'La **rama** principal del repositorio. Usa `git branch`.');
     const paragraph = body.children[0];
-    assert.equal(paragraph.children[1].children[0].children[0].tag, 'lucide-git-branch');
+    assert.deepEqual(paragraph.children[1].children, ['rama']);
     assert.equal(paragraph.children.find(child => child.className === 'prose-icon').children[0].tag, 'lucide-book');
     assert.equal(paragraph.children.find(child => child.tag === 'code').textContent, 'git branch');
 
-    render(body, 'Subí cambios a `origin/main` en el commit `a1b2c3d`. Versión `0.4.5`. Archivo `src/chat.js`.');
+    render(body, 'Subí la rama `fix/chat-rich-text-recovery` y publiqué `origin/fix/chat-rich-text-recovery` en el commit `a1b2c3d`. Versión `0.4.5`. Archivo `src/chat.js`.');
     const references = body.children[0].children.filter(child => child.className === 'git-reference');
-    assert.deepEqual(references.map(({ children: [glyph, code] }) => [glyph.tag, code.tag, code.textContent]), [
-        ['lucide-git-branch', 'code', 'origin/main'],
-        ['lucide-tag', 'code', 'a1b2c3d'],
+    assert.deepEqual(references.map(({ tag, children: [glyph, label] }) => [tag, glyph.tag, label.textContent]), [
+        ['code', 'lucide-git-branch', 'fix/chat-rich-text-recovery'],
+        ['code', 'lucide-git-branch', 'origin/fix/chat-rich-text-recovery'],
+        ['code', 'lucide-tag', 'a1b2c3d'],
     ]);
-    assert.deepEqual(body.children[0].children.filter(child => child.tag === 'code').map(child => child.textContent), [
+    assert.deepEqual(body.children[0].children.filter(child => child.tag === 'code' && !child.className).map(child => child.textContent), [
         '0.4.5',
         'src/chat.js',
     ]);

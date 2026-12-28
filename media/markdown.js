@@ -42,11 +42,10 @@ const proseIcons = new Map([
     ['🎯', 'target', 'Objetivo'], ['🔧', 'wrench', 'Ajustes'], ['📄', 'file-text', 'Archivo'],
 ].flatMap(([characters, ...spec]) => Array.from(characters, character => [character, spec])));
 
-const branchMention = /^(?:ramas?|branches|branch|\u5206\u652f)$/iu;
 const repositoryMention = /^(?:repositorios?|repositor(?:y|ies)|\u4ed3\u5e93)$/iu;
 
 function appendProse(container, text) {
-    const fragments = text.split(/((?:[✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?|(?<![\p{L}\p{N}_])(?:ramas?|branches|branch|repositorios?|repositor(?:y|ies))(?![\p{L}\p{N}_])|\u5206\u652f|\u4ed3\u5e93))/giu);
+    const fragments = text.split(/((?:[✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?|(?<![\p{L}\p{N}_])(?:repositorios?|repositor(?:y|ies))(?![\p{L}\p{N}_])|\u4ed3\u5e93))/giu);
     let previousIcon;
     let spacing = '';
     for (const fragment of fragments) {
@@ -55,8 +54,7 @@ function appendProse(container, text) {
             spacing = fragment;
             continue;
         }
-        const mention = branchMention.test(fragment) ? 'git-branch' :
-            repositoryMention.test(fragment) ? 'book' : undefined;
+        const mention = repositoryMention.test(fragment) ? 'book' : undefined;
         const spec = proseIcons.get(fragment.replace(/\uFE0F$/, '')) ?? (mention ? [mention] : undefined);
         if (previousIcon && previousIcon === spec?.[0]) {
             spacing = '';
@@ -133,17 +131,17 @@ function appendInline(container, text, format = true) {
             if (/^(?:[a-z]:[\\/]|\/[a-z]:\/|file:\/\/\/)/i.test(value) && addInlineLink(container, value, value, { implicit: true })) continue;
             if (/^[^<>\r\n]+\.[\w-]+(?::L?\d+|#L\d+)$/i.test(value) && addInlineLink(container, value, value, { implicit: true })) continue;
             const code = document.createElement('code');
-            code.textContent = value;
-            const branch = /^(?:main|master|(?:origin|upstream|refs\/(?:heads|remotes))\/[\w./-]+)$/.test(value);
+            const branch = /^(?:main|master|(?:origin|upstream|refs\/(?:heads|remotes)|feat(?:ure)?|fix|bugfix|hotfix|release|chore|docs|refactor|test|perf|build|ci|style)\/[\w./-]+)$/.test(value);
             const commit = /^[0-9a-f]{7,40}$/i.test(value) && /[a-f]/i.test(value);
             if (branch || commit) {
-                const reference = document.createElement('span');
-                reference.className = 'git-reference';
-                reference.append(icon(branch ? 'lucide-git-branch' : 'lucide-tag'), code);
-                container.append(reference);
+                code.className = 'git-reference';
+                const label = document.createElement('span');
+                label.textContent = value;
+                code.append(icon(branch ? 'lucide-git-branch' : 'lucide-tag'), label);
             } else {
-                container.append(code);
+                code.textContent = value;
             }
+            container.append(code);
         } else if (format && token.startsWith('**') && token.endsWith('**') && token.length > 4) {
             const strong = document.createElement('strong');
             appendInline(strong, token.slice(2, -2));

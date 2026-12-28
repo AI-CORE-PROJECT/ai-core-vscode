@@ -29,11 +29,11 @@ text is available. The chat continues to show bounded tool previews instead
 of including raw MCP request payloads in the transcript.
 
 
-Lucide icons identify branch and repository mentions in chat prose.
+Lucide icons identify repository mentions in chat prose.
 Consecutive equivalent symbols in plain text share one icon.
-Inline Git references use a branch icon for names such as `origin/main` and
-a tag icon for commit hashes.
-Links and Git references keep their icons beside their text. Table cells wrap
+Inline Git references show the icon inside the code background. Branch names such as
+`fix/chat-rich-text-recovery` use a branch icon and commit hashes use a tag icon.
+Links keep their icons beside their text. Table cells wrap
 to fit the panel and tables scroll when their minimum width exceeds it. Code blocks use a compact copy toolbar, with export
 for patches. Formula tooltips retain the original LaTeX source.
 Completed-turn metadata sits in the activity header.
