@@ -773,7 +773,7 @@ function refreshFileReferences() {
         const enabled = reference.fileKey && !duplicates.has(reference);
         if (enabled && !reference.querySelector('a')) {
             reference.replaceChildren();
-            appendVerifiedLink(reference, reference.label, reference.dataset.fileReference, false);
+            appendVerifiedLink(reference, reference.label, reference.dataset.fileReference, false, reference.proseLabel);
         } else if (!enabled && reference.querySelector('a')) {
             reference.replaceChildren(reference.fallback);
         }
@@ -806,7 +806,7 @@ window.addEventListener('message', ({ data }) => {
     }
 });
 
-function addInlineLink(container, label, target, implicit = false) {
+function addInlineLink(container, label, target, { implicit = false, proseLabel = false } = {}) {
     const web = /^https?:\/\//i.test(target);
     if (!web && !projectReference(target) && !/^(?:file:\/\/\/|[a-z]:[\\/]|\/(?!\/)|\.{1,2}[\\/]|[\w.-][^:\\]*[\\/]|[\w.-]+\.[\w-]+(?::L?\d+(?::\d+)?|#L\d+)?$)/i.test(target)) return false;
     if (web) {
@@ -817,6 +817,7 @@ function addInlineLink(container, label, target, implicit = false) {
     reference.dataset.fileReference = target;
     reference.label = label;
     reference.implicit = implicit;
+    reference.proseLabel = proseLabel;
     reference.fallback = document.createElement(implicit ? 'code' : 'span');
     reference.fallback.textContent = label;
     reference.append(reference.fallback);
@@ -827,10 +828,11 @@ function addInlineLink(container, label, target, implicit = false) {
     return true;
 }
 
-function appendVerifiedLink(container, label, target, web) {
+function appendVerifiedLink(container, label, target, web, proseLabel = false) {
     const anchor = document.createElement('a');
     anchor.className = 'chat-link';
     anchor.dataset.kind = web ? 'web' : 'file';
+    anchor.classList.toggle('chat-link-prose', proseLabel);
     const linkText = document.createElement('span');
     linkText.textContent = label;
     if (label.length <= 38 && !/\s/.test(label)) anchor.classList.add('chat-link-short');

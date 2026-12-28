@@ -93,7 +93,12 @@ function appendInline(container, text, format = true) {
             continue;
         }
         const link = /^\[([^\]]+)\]\((.+)\)$/.exec(token);
-        if (link && addInlineLink(container, link[1], link[2].replace(/^<(.+)>$/, '$1'))) continue;
+        if (link) {
+            const [, label, destination] = link;
+            const target = destination.replace(/^<(.+)>$/, '$1');
+            const pathLabel = label === target || inlineFile(label) || /^(?:file:\/\/\/|[a-z]:[\\/]|\/)/i.test(label);
+            if (addInlineLink(container, label, target, { proseLabel: !pathLabel })) continue;
+        }
         if (/^(?:https?:\/\/|file:\/\/\/)/i.test(token)) {
             const target = token.replace(/[.,!?;:)\]]+$/, '');
             if (addInlineLink(container, target, target)) {
@@ -103,9 +108,9 @@ function appendInline(container, text, format = true) {
         }
         if (format && token.startsWith('`') && token.endsWith('`') && token.length > 2) {
             const value = token.slice(1, -1);
-            if (inlineFile(value) && addInlineLink(container, value, value, true)) continue;
-            if (/^(?:[a-z]:[\\/]|\/[a-z]:\/|file:\/\/\/)/i.test(value) && addInlineLink(container, value, value, true)) continue;
-            if (/^[^<>\r\n]+\.[\w-]+(?::L?\d+|#L\d+)$/i.test(value) && addInlineLink(container, value, value, true)) continue;
+            if (inlineFile(value) && addInlineLink(container, value, value, { implicit: true })) continue;
+            if (/^(?:[a-z]:[\\/]|\/[a-z]:\/|file:\/\/\/)/i.test(value) && addInlineLink(container, value, value, { implicit: true })) continue;
+            if (/^[^<>\r\n]+\.[\w-]+(?::L?\d+|#L\d+)$/i.test(value) && addInlineLink(container, value, value, { implicit: true })) continue;
             const code = document.createElement('code');
             code.textContent = value;
             const branch = /^(?:main|master|(?:origin|upstream|refs\/(?:heads|remotes))\/[\w./-]+)$/.test(value);

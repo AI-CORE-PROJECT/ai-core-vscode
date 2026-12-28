@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The active command appears below the working status in the chat header for each turn.
+
+- Preferences add icons to General settings and show provider icons beside agent permissions.
+
+- Descriptive file link labels use the chat font. File paths keep the editor font.
+
 - Chat displays one icon for consecutive symbols with the same meaning.
 
 - Chat adds Lucide branch and tag icons beside inline Git references. Table cells wrap to fit narrow panels.

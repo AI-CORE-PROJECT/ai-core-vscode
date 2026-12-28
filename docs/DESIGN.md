@@ -18,7 +18,8 @@ The model button shows the active reasoning effort as a short label beside the m
 ## Transcript typography
 
 Prose follows the VS Code UI font and uses an 80-character reading measure.
-Commands, code, paths and execution metadata use the editor font. Text links
+Commands, code, paths and execution metadata use the editor font.
+Descriptive file link labels use the VS Code UI font. Text links
 underline on hover and keyboard focus. Tables scroll within their container,
 with a sticky header on long tables. Open an image thumbnail to inspect it in
 a larger dialog.
@@ -45,7 +46,7 @@ All user-facing UI text must render with correct UTF-8 accents, punctuation and
 symbols. Separate short labels and metadata with a middle dot surrounded by
 spaces (`·`). For example, write `Completado · 4 s` or
 `Actividad del turno · 5 pasos` when a view shows a step count. The current
-turn header shows the latest command.
+turn header shows the latest command and its icon on a separate line below the status.
 
 When modifying the UI, review the rendered text for damaged accents, the
 replacement character, and question marks standing in for separators or other
@@ -53,6 +54,9 @@ symbols. Pay particular attention to labels assembled from multiple values,
 tooltips and error messages. Use literal UTF-8 characters or explicit escapes
 in source code so the final text displays the intended characters.
 
+
+Preferences show icons beside the language, local history and notification labels.
+Permissions by agent use the same provider icons as the chat header.
 
 Large dialogs fill the sidebar and keep a visible title and a close action.
 Only the content region scrolls. Settings uses flat sections and separators

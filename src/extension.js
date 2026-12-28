@@ -1154,6 +1154,8 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
         <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></symbol>
         <symbol id="icon-spinner" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9"/></symbol>
+        <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+        <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></symbol>
         <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.5 7M3 5v5h5m4-3v5l3 2"/></symbol>
         <symbol id="icon-manual" viewBox="0 0 24 24"><path d="M8 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v5a7 7 0 0 1-13 3l-3-4a1.5 1.5 0 0 1 2.5-1.5L8 13"/></symbol>
         <symbol id="icon-automatic" viewBox="0 0 24 24"><path d="m12 2 1.7 5.3L19 9l-5.3 1.7L12 16l-1.7-5.3L5 9l5.3-1.7zM5 15l.9 2.1L8 18l-2.1.9L5 21l-.9-2.1L2 18l2.1-.9zM19 13l.9 2.1 2.1.9-2.1.9L19 19l-.9-2.1L16 16l2.1-.9z"/></symbol>
@@ -1236,7 +1238,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <section class="settings-section preferences" aria-labelledby="preferences-general">
                     <h2 id="preferences-general">${icon("settings")} General</h2>
                     <div class="preference-permission">
-                        <label for="interface-language">Idioma de la interfaz</label>
+                        <label for="interface-language">${icon("globe")}Idioma de la interfaz</label>
                         <select id="interface-language">
                             <option value="auto">Usar el idioma de VS Code</option>
                             <option value="es" lang="es">Español</option>
@@ -1246,13 +1248,13 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     </div>
                     <div class="preference-row">
                         <div>
-                            <label for="save-history">Guardar historial local</label>
+                            <label for="save-history">${icon("history")}Guardar historial local</label>
                             <p id="history-setting-help" class="settings-help">Conserva conversaciones, borradores y mensajes en cola con sus adjuntos en este espacio de trabajo.</p>
                         </div>
                         <input id="save-history" class="settings-switch" type="checkbox" role="switch" aria-describedby="history-setting-help">
                     </div>
                     <div class="preference-permission">
-                        <label for="turn-notifications">Notificaciones</label>
+                        <label for="turn-notifications">${icon("bell")}Notificaciones</label>
                         <select id="turn-notifications" aria-describedby="notification-help" disabled>
                             <option value="always">Activadas</option>
                             <option value="background">Solo en segundo plano</option>
@@ -1266,17 +1268,17 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <section class="settings-section" aria-labelledby="preferences-permissions">
                     <h2 id="preferences-permissions">${icon("shield")} Permisos por agente</h2>
                     <div class="preference-permission">
-                        <label for="approval-codex">Codex <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
+                        <label for="approval-codex">${icon("provider-codex")}Codex <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
                         <select id="approval-codex" aria-describedby="approval-codex-warning" disabled></select>
                         <p id="approval-codex-warning" class="permission-warning" hidden>Acceso completo permite trabajar fuera del entorno aislado sin confirmaci&#243;n.</p>
                     </div>
                     <div class="preference-permission">
-                        <label for="approval-claude">Claude Code <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
+                        <label for="approval-claude">${icon("provider-claude")}Claude Code <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
                         <select id="approval-claude" aria-describedby="approval-claude-warning" disabled></select>
                         <p id="approval-claude-warning" class="permission-warning" hidden>Omitir permisos reduce las confirmaciones de Claude Code.</p>
                     </div>
                     <div class="preference-permission">
-                        <label for="approval-copilot">GitHub Copilot <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
+                        <label for="approval-copilot">${icon("provider-copilot")}GitHub Copilot <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
                         <select id="approval-copilot" aria-describedby="approval-copilot-help approval-copilot-warning" disabled></select>
                         <p id="approval-copilot-help" class="settings-help">Se aplica al siguiente turno al reiniciar la conexi&#243;n con Copilot CLI si cambia el modo.</p>
                         <p id="approval-copilot-warning" class="permission-warning" hidden>Permitir todo concede permisos amplios para herramientas, rutas y URL.</p>
