@@ -1,0 +1,70 @@
+{
+  "name": "ai-core-vscode",
+  "displayName": "AI-CORE",
+  "description": "A unified AI agent workspace for VS Code, powered by AI-CORE.",
+  "publisher": "ai-core",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./src/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "scripts": {
+    "check": "node --check src/extension.js && node --check src/accounts.js && node --check media/chat.js && node --check src/codex-chat.js && node --check src/provider-chat.js",
+    "test": "node --test"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "ai-core",
+          "title": "AI-CORE",
+          "icon": "media/ai-core.svg"
+        }
+      ]
+    },
+    "views": {
+      "ai-core": [
+        {
+          "id": "ai-core.chat",
+          "name": "Chat",
+          "type": "webview"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "AI-CORE",
+      "properties": {
+        "aiCore.codexExecutable": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "description": "Optional absolute path to the Codex CLI executable."
+        },
+        "aiCore.claudeExecutable": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "description": "Optional absolute path to the Claude Code CLI executable."
+        },
+        "aiCore.copilotExecutable": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "description": "Optional absolute path to the GitHub Copilot CLI executable."
+        }
+      }
+    }
+  }
+}
