@@ -94,7 +94,8 @@ async function chat(provider) {
         const id = 'thread';
         const draft = { provider, text: 'áéíóú', attachments: [], files: [] };
         const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQaSkEAAIBASL8gNsMAAAAAElFTkSuQmCC';
-        const entry = { provider, title: 'Sample', records: [{ role: 'user', text: 'test', id: 'm', images: [photo] }] };
+        const entry = { provider, title: 'Sample', updatedAt: new Date(2024, 1, 3, 23, 59).getTime(),
+            records: [{ role: 'user', text: 'test', id: 'm', images: [photo] }] };
         send({ type: 'account-profile', provider, name: provider, status: 'connected', plan: 'plus' });
         send({ type: 'history-load', entries: [[id, entry]], persistent: true,
             recovery: { drafts: [[id, draft]], queues: [[id, { items: [{ ...draft }] }]],
@@ -177,6 +178,18 @@ async function chat(provider) {
         const globalSection = get('global-history-title').closest('section');
         check(projectSection.contains(get('history')) && projectSection.nextElementSibling === globalSection,
             'project chat list appears above the global chat list');
+        const projectActions = projectSection.querySelector('.history-actions summary');
+        check(projectActions.dataset.tooltip === 'Acciones de la conversación', 'project actions use a short tooltip');
+        const dateFrom = get('history-date-from');
+        const dateTo = get('history-date-to');
+        dateFrom.value = dateTo.value = '2024-02-03';
+        dateTo.dispatchEvent(new Event('change'));
+        check(get('history').childElementCount === 1, 'date filter includes activity late on the final day');
+        dateFrom.value = dateTo.value = '2024-02-04';
+        dateFrom.dispatchEvent(new Event('change'));
+        check(!get('history').childElementCount, 'date filter excludes earlier activity');
+        get('clear-history-dates').click();
+        check(get('history').childElementCount === 1, 'clearing date filters restores project results');
         send({ type: 'global-history-list', revision: globalHistoryRevision, entries: [{
             id: 'outside-chat', title: 'Sample conversation', workspace: { uri: 'file:///sample-workspace', name: 'Sample workspace' },
             providerName: 'Codex',
@@ -184,11 +197,13 @@ async function chat(provider) {
         const globalChat = globalSection.querySelector('.history-open');
         check(globalChat.textContent.includes('Sample workspace') && !projectSection.textContent.includes('Sample conversation'),
             'global chats show their workspace and stay separate from project chats');
+        check(!globalChat.parentElement.querySelector('.history-row-tools'), 'global chats have no actions menu');
         globalChat.click();
         send({ type: 'global-history-list', revision: globalHistoryRevision - 1, entries: [] });
         check(globalChat.isConnected, 'outdated global search results are ignored');
         const archive = get('archived-history-section');
-        check(globalSection.nextElementSibling === archive && archive.hidden, 'empty archive is hidden below global chats');
+        check(globalSection.nextElementSibling === archive && !archive.hidden && !archive.open,
+            'archive control stays visible and collapsed below global chats');
         send({ type: 'global-history-list', revision: globalHistoryRevision, archivedEntries: [{
             id: 'outside-archive', title: 'Archived sample', workspace: { uri: 'file:///sample-workspace', name: 'Sample workspace' },
             providerName: 'Codex', archived: true, updatedAt: new Date(2024, 1, 3, 12).getTime(),
@@ -202,7 +217,7 @@ async function chat(provider) {
         archive.querySelector('summary').click();
         check(!archive.open && !archivedGlobalCard.getClientRects().length, 'archive disclosure closes');
         send({ type: 'global-history-list', revision: globalHistoryRevision, entries: [] });
-        check(archive.hidden, 'archive is hidden when no archived global result remains');
+        check(!archive.hidden && !get('archived-history-empty').hidden, 'archive exposes an empty state');
         saveHistory();
         check(get('history-save-status').textContent === 'Guardando historial…', 'history status saving');
         send({ type: 'history-save-error', revision: historyRevision, error: 'Error de prueba' });
@@ -279,8 +294,8 @@ async function chat(provider) {
         check(!archive.hidden && archivedProject.textContent.includes('Synthetic provider switch') &&
             !get('history').textContent.includes('Synthetic provider switch'), 'archiving moves the project chat out of the main list');
         toggleConversationFlag(switchId, 'archived');
-        check(archive.hidden && get('history').textContent.includes('Synthetic provider switch'),
-            'unarchiving returns the project chat and hides the empty archive');
+        check(!get('archived-history-empty').hidden && get('history').textContent.includes('Synthetic provider switch'),
+            'unarchiving returns the project chat and exposes the archive empty state');
         send({ type: 'agent-chosen', provider: destination, source: switchId, switchProvider: true });
         send({ type: 'account-profile', provider: destination, name: destination, status: 'connected' });
         const switched = conversations.get(switchId);

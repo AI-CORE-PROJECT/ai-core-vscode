@@ -1,10 +1,13 @@
 # Changes
 
+## 0.6.3
+
+- Center the archived chats control below global conversations, add a last activity date filter, and keep chat actions in the current project with a compact tooltip.
+
 ## 0.6.2
 
 - Use the Lucide `circle-gauge` icon for quota in the top bar and show chat dates as `dd/mm/yyyy` after 24 hours.
 
-- Group archived chats in a collapsible section below global conversations and hide it when empty.
 - Separate history sections with spacing and keep borders on individual chat cards.
 
 ## 0.6.1

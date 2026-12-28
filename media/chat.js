@@ -2179,12 +2179,27 @@ for (const [id, limit] of [['history', 3], ['global-history', 2]]) {
     });
 }
 
+function historyDateRange() {
+    const from = get('history-date-from').value;
+    const to = get('history-date-to').value;
+    const lastDay = to ? new Date(to + 'T00:00:00') : undefined;
+    if (lastDay) lastDay.setDate(lastDay.getDate() + 1);
+    return {
+        from: from ? new Date(from + 'T00:00:00').getTime() : undefined,
+        until: lastDay?.getTime(),
+    };
+}
+
 function renderHistory() {
     renderHistorySaveStatus();
     const history = get('history');
     const scroll = get('history-scroll');
     const search = get('history-search');
     const query = search.value.toLowerCase().trim();
+    const { from, until } = historyDateRange();
+    const filteringByDate = from !== undefined || until !== undefined;
+    get('clear-history-dates').hidden = !filteringByDate;
+    get('history-date-label').textContent = uiText(filteringByDate ? 'Filtro de fecha activo' : 'Filtrar por fecha');
     get('clear-history-search').hidden = !search.value;
     const archived = get('archived-project-history');
     const stop = get('stop-background');
@@ -2199,6 +2214,8 @@ function renderHistory() {
     history.replaceChildren();
     archived.replaceChildren();
     for (const [id, entry] of entries) {
+        if ((from !== undefined && !(entry.updatedAt >= from)) ||
+            (until !== undefined && !(entry.updatedAt < until))) continue;
         if (query && !entry.title.toLowerCase().includes(query) &&
             !conversationProviderNames[entry.provider]?.toLowerCase().includes(query) &&
             !entry.preview?.toLowerCase().includes(query) &&
@@ -2256,7 +2273,7 @@ function renderHistory() {
         menu.className = 'history-actions';
         const summary = document.createElement('summary');
         summary.append(icon('ellipsis'));
-        summary.dataset.tooltip = uiText('Acciones de ') + entry.title;
+        summary.dataset.tooltip = uiText('Acciones de la conversación');
         summary.setAttribute('aria-label', summary.dataset.tooltip);
         menu.append(summary);
         const actions = document.createElement('div');
@@ -2289,7 +2306,7 @@ function renderHistory() {
         if (tools.childElementCount) row.append(tools);
         (entry.archived ? archived : history).append(row);
     }
-    updateArchivedHistoryVisibility();
+    updateArchivedHistoryStatus();
     updateHistoryExpansion(history, 3);
     const count = history.childElementCount;
     get('history-count').textContent = count + (count === 1 ? uiText(' conversaci\u00f3n') : uiText(' conversaciones'));
@@ -2317,7 +2334,7 @@ function renderHistory() {
     get('history-reload').hidden = !historyError && !(activeProvider === 'codex' && providerHistoryFailed);
     get('history-error').textContent = historyError;
     get('history-empty').hidden = historyLoading || !!historyError || !!entries.length || !!providerStatus.textContent;
-    get('history-no-results').hidden = !query || !entries.length || !!history.childElementCount;
+    get('history-no-results').hidden = !(query || filteringByDate) || !entries.length || !!history.childElementCount;
     const unsent = get('unsent-drafts');
     unsent.replaceChildren();
     for (const [id, draft] of [...drafts].reverse()) {
@@ -2379,14 +2396,14 @@ function loadGlobalHistory(delay = 0) {
     clearTimeout(globalHistoryTimer);
     const revision = ++globalHistoryRevision;
     const request = () => vscode.postMessage({ type: 'global-history-list', revision,
-        query: get('history-search').value });
+        query: get('history-search').value, ...historyDateRange() });
     if (delay) globalHistoryTimer = setTimeout(request, delay);
     else request();
 }
 
-function updateArchivedHistoryVisibility() {
-    const section = get('archived-history-section');
-    section.hidden = !get('archived-project-history').childElementCount && !get('archived-global-history').childElementCount;
+function updateArchivedHistoryStatus() {
+    get('archived-history-empty').hidden = !!(get('archived-project-history').childElementCount ||
+        get('archived-global-history').childElementCount);
 }
 
 function renderGlobalHistoryCards(history, entries) {
@@ -2422,21 +2439,10 @@ function renderGlobalHistoryCards(history, entries) {
             }
         }
         button.append(meta);
-        const openGlobal = showActions => vscode.postMessage({
-            type: 'global-history-select', workspace: entry.workspace.uri, id: entry.id, showActions,
-        });
-        button.addEventListener('click', () => openGlobal(false));
-        const tools = document.createElement('div');
-        tools.className = 'history-row-tools';
-        const actions = document.createElement('button');
-        actions.type = 'button';
-        actions.className = 'quiet';
-        actions.dataset.tooltip = uiText('Acciones de ') + entry.title;
-        actions.setAttribute('aria-label', actions.dataset.tooltip);
-        actions.append(icon('ellipsis'));
-        actions.addEventListener('click', () => openGlobal(true));
-        tools.append(actions);
-        row.append(button, tools);
+        button.addEventListener('click', () => vscode.postMessage({
+            type: 'global-history-select', workspace: entry.workspace.uri, id: entry.id,
+        }));
+        row.append(button);
         history.append(row);
     }
 }
@@ -2446,10 +2452,11 @@ function renderGlobalHistory({ entries = [], archivedEntries = [], error }) {
     renderGlobalHistoryCards(history, entries);
     renderGlobalHistoryCards(get('archived-global-history'), archivedEntries);
     updateHistoryExpansion(history, 2);
-    updateArchivedHistoryVisibility();
+    updateArchivedHistoryStatus();
     const status = get('global-history-status');
-    status.hidden = !!(entries.length || archivedEntries.length);
-    status.textContent = error || uiText(get('history-search').value.trim()
+    status.hidden = !!entries.length;
+    const { from, until } = historyDateRange();
+    status.textContent = error || uiText(get('history-search').value.trim() || from !== undefined || until !== undefined
         ? 'No hay conversaciones con estos filtros.' : 'No hay chats guardados en otros espacios de trabajo.');
 }
 
@@ -2469,6 +2476,20 @@ function clearHistorySearch() {
     search.focus();
 }
 get('history-search').addEventListener('input', () => refreshHistoryFilters(150));
+const historyDateFrom = get('history-date-from');
+const historyDateTo = get('history-date-to');
+function refreshHistoryDates() {
+    historyDateFrom.max = historyDateTo.value;
+    historyDateTo.min = historyDateFrom.value;
+    refreshHistoryFilters();
+}
+historyDateFrom.addEventListener('change', refreshHistoryDates);
+historyDateTo.addEventListener('change', refreshHistoryDates);
+get('clear-history-dates').addEventListener('click', () => {
+    historyDateFrom.value = historyDateTo.value = '';
+    refreshHistoryDates();
+    historyDateFrom.focus();
+});
 get('global-history-search').addEventListener('click', () => vscode.postMessage({ type: 'global-history-search' }));
 get('history-search').addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !event.currentTarget.value) return;
@@ -3025,7 +3046,6 @@ window.addEventListener('message', ({ data }) => {
             break;
         case 'global-history-open':
             if (conversations.has(data.id)) openConversation(data.id);
-            if (data.showActions && conversation === data.id) get('chat-actions').open = true;
             break;
         case 'global-history-list':
             if (data.revision === globalHistoryRevision) renderGlobalHistory(data);

@@ -301,7 +301,7 @@ function activate(context) {
             }));
     }
     async function openIndexedConversation(result) {
-        const request = { id: result.id, provider: result.provider, showActions: result.showActions === true, expires: Date.now() + 120000 };
+        const request = { id: result.id, provider: result.provider, expires: Date.now() + 120000 };
         if (result.workspace.uri === indexedWorkspace?.uri) {
             pendingHistoryOpen = request;
             await vscode.commands.executeCommand('ai-core.chat.focus');
@@ -667,7 +667,7 @@ function activate(context) {
 
                 revealHistoryConversation = async () => {
                     if (!pendingHistoryOpen || !historyReady || disposed) return;
-                    const { id, provider, expires, showActions } = pendingHistoryOpen;
+                    const { id, provider, expires } = pendingHistoryOpen;
                     pendingHistoryOpen = undefined;
                     if (expires <= Date.now()) return;
                     const stored = context.workspaceState.get('chatHistorySnapshot')?.entries ??
@@ -685,7 +685,7 @@ function activate(context) {
                         selected = provider;
                         await refresh();
                     }
-                    publish({ type: 'global-history-open', id, showActions });
+                    publish({ type: 'global-history-open', id });
                 };
 
                 const unreadTurns = new Map();
@@ -1038,13 +1038,15 @@ function activate(context) {
                     } else if (message?.type === 'global-history-search') {
                         await searchGlobalHistory();
                     } else if (message?.type === 'global-history-list') {
-                        const { revision, query } = message;
+                        const { revision, query, from, until } = message;
                         if (!Number.isSafeInteger(revision) || typeof query !== 'string') return;
                         try {
                             const indexes = (await readWorkspaceIndexes(indexDirectory))
                                 .filter(index => index.workspace.uri !== indexedWorkspace?.uri);
                             const searchByArchiveStatus = archived => searchWorkspaceIndexes(indexes.map(index => ({
-                                ...index, conversations: index.conversations.filter(entry => !!entry.archived === archived),
+                                ...index, conversations: index.conversations.filter(entry => !!entry.archived === archived &&
+                                    (!Number.isFinite(from) || entry.updatedAt >= from) &&
+                                    (!Number.isFinite(until) || entry.updatedAt < until)),
                             })), query).map(entry => ({
                                 ...entry, providerName: providers[entry.provider]?.name,
                                 originProviderName: providers[entry.originProvider]?.name,
@@ -1064,7 +1066,7 @@ function activate(context) {
                                 void vscode.window.showWarningMessage(uiText('La conversación guardada ya no está disponible.'));
                                 return;
                             }
-                            await openIndexedConversation({ ...entry, workspace: index.workspace, showActions: message.showActions === true });
+                            await openIndexedConversation({ ...entry, workspace: index.workspace });
                         } catch {
                             void vscode.window.showErrorMessage(uiText('No se pudo abrir la conversación guardada.'));
                         }
@@ -1515,6 +1517,14 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     <input id="history-search" type="search" placeholder="Buscar conversaciones" aria-label="Buscar conversaciones">
                     <button id="clear-history-search" class="quiet" type="button" aria-label="Limpiar b&#250;squeda" data-tooltip="Limpiar b&#250;squeda (Esc)" hidden>${icon("close")}</button>
                 </div>
+                <details class="history-date-filter">
+                    <summary class="quiet">${icon("clock")}<span id="history-date-label">Filtrar por fecha</span></summary>
+                    <div class="history-date-fields">
+                        <label><span>Desde</span><input id="history-date-from" type="date"></label>
+                        <label><span>Hasta</span><input id="history-date-to" type="date"></label>
+                        <button id="clear-history-dates" class="quiet" type="button" hidden>Limpiar fechas</button>
+                    </div>
+                </details>
                 <div id="history-scroll">
                     <section class="history-section" aria-labelledby="project-history-title">
                         <div class="history-section-header">
@@ -1553,8 +1563,9 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                             ${icon("chevron")}<span>Ver todos los chats</span>
                         </button>
                     </section>
-                    <details id="archived-history-section" class="history-section" hidden>
+                    <details id="archived-history-section" class="history-section">
                         <summary class="quiet">${icon("archive")}<span>Conversaciones archivadas</span>${icon("chevron")}</summary>
+                        <p id="archived-history-empty" class="history-section-status" hidden>No hay conversaciones archivadas con estos filtros.</p>
                         <div id="archived-project-history"></div>
                         <div id="archived-global-history"></div>
                     </details>
