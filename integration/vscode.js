@@ -160,7 +160,16 @@ async function chat(provider) {
             'provider shortcut opens Account');
         get('settings-close').click();
         settingsDialog.style.removeProperty('width');
-        openConversation(id);
+        send({ type: 'history-saved', revision: historyRevision });
+        check(get('history-save-status').textContent === 'Historial activado', 'history status enabled');
+        check(!get('global-history-search').closest('[hidden]'), 'global search available in history');
+        saveHistory();
+        check(get('history-save-status').textContent === 'Guardando historial…', 'history status saving');
+        send({ type: 'history-save-error', revision: historyRevision, error: 'Error de prueba' });
+        check(get('history-save-status').textContent === 'Error al guardar', 'history status reports save failure');
+        send({ type: 'history-saved', revision: historyRevision });
+        check(get('history-save-status').textContent === 'Historial activado', 'history status clears after saving');
+        send({ type: 'global-history-open', id });
         check(input.value === draft.text, 'draft');
         for (let reopen = 0; reopen < 2; reopen++) {
             const photoButton = transcript.querySelector('.user-message .image-zoom-trigger');
@@ -693,6 +702,11 @@ async function chat(provider) {
         check(!transcript.querySelector('.turn-activity[open]'), 'failed completion stays closed');
         renderTranscript();
         check(!transcript.querySelector('.turn-activity[open]'), 'history stays closed');
+        const completedGroup = transcript.querySelector('.activity-completed:has(.activity-batch)');
+        check(completedGroup, 'completed activity available in history');
+        completedGroup.querySelector('summary').click();
+        check(completedGroup.open && completedGroup.querySelector('.activity-batch[open]') &&
+            !completedGroup.querySelector('.activity-batch:not([open])'), 'one click reveals completed steps');
         const probe = fileIcon('sample.js');
         document.body.append(probe);
         const deadline = performance.now() + 4000;

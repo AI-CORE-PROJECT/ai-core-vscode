@@ -24,7 +24,11 @@ const notificationsSetting = get('turn-notifications');
 const languageSetting = get('interface-language');
 let languagePreference = document.documentElement.dataset.languagePreference;
 let appliedProvider = provider.value;
-let historyPersistent = true;
+let historyPersistent = saveHistorySetting.checked;
+let historySaving = false;
+let historySaveFailed = false;
+let sessionSaveFailed = false;
+let historyIndexFailed = false;
 let providerHistoryLoading = false;
 let providerHistoryFailed = false;
 let requestedProviderHistory = false;
@@ -1301,12 +1305,18 @@ function saveHistory() {
     }
     historyRevision++;
     historyDirty = false;
+    historySaving = true;
+    renderHistorySaveStatus();
     const persistent = historyPersistent;
     const entries = persistent ? [...conversations].filter(([, entry]) => entry.records.length && !entry.storedThreadId)
         .map(([id, { runtimeId, records, ...entry }]) => [id, {
             ...entry,
             records: records.map(({ context, detail, changes, ...record }) => {
                 if (record.label === 'Estado del turno') return { ...record, detail };
+                if (record.role === 'tool' && typeof detail === 'string') {
+                    record.detail = detail.slice(0, 4096);
+                    if (detail.length > record.detail.length) record.outputTruncated = true;
+                }
                 if (!changes) return record;
                 return { ...record, changes: changes.map(({ path, key, resolvedPath, displayPath, added, removed, operation, observed, checkpoint }) =>
                     ({ path, key, resolvedPath, displayPath, added, removed, operation, observed, checkpoint })) };
@@ -1842,6 +1852,14 @@ function renderTranscript(latestState = null, scrollToEnd = true) {
             if (record.completion) showCompletion(activity, record.completion, record.status.split(' · ')[0]);
             activity.group.classList.add('activity-completed');
             updateActivityGroup(activity);
+            const completed = activity;
+            const summary = completed.group.querySelector('summary');
+            function revealSteps() {
+                if (completed.group.open) return;
+                summary.removeEventListener('click', revealSteps);
+                for (const { node } of completed.categories.values()) node.open = true;
+            }
+            summary.addEventListener('click', revealSteps);
             activity = undefined;
             return;
         }
@@ -2070,6 +2088,7 @@ function historySnippet(text) {
 }
 
 function renderHistory() {
+    renderHistorySaveStatus();
     const history = get('history');
     const search = get('history-search');
     const query = search.value.toLowerCase().trim();
@@ -2217,6 +2236,17 @@ function renderHistory() {
     updateControls();
 }
 
+function renderHistorySaveStatus() {
+    const status = get('history-save-status');
+    const failed = !!historyError || historySaveFailed || sessionSaveFailed || historyIndexFailed;
+    status.dataset.error = String(failed);
+    status.textContent = uiText(historyError ? 'Error al cargar el historial' :
+        historySaveFailed || sessionSaveFailed ? 'Error al guardar' :
+        historyIndexFailed ? 'Error en el historial global' :
+        historyLoading ? 'Cargando historial…' : historySaving ? 'Guardando historial…' :
+        historyPersistent ? 'Historial activado' : 'Historial desactivado');
+}
+
 function relativeDate(timestamp) {
     if (!Number.isFinite(timestamp) || timestamp <= 0 || timestamp > 8640000000000000) return '';
     const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
@@ -2252,6 +2282,7 @@ function clearHistorySearch() {
     search.focus();
 }
 get('history-search').addEventListener('input', refreshHistoryFilters);
+get('global-history-search').addEventListener('click', () => vscode.postMessage({ type: 'global-history-search' }));
 get('history-search').addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !event.currentTarget.value) return;
     event.preventDefault();
@@ -2730,6 +2761,7 @@ window.addEventListener('message', ({ data }) => {
                 break;
             }
             historyPersistent = !!data.persistent;
+            historyIndexFailed = !!data.indexError;
             saveHistorySetting.checked = historyPersistent;
             {
                 const reverted = new Set(data.restored);
@@ -2771,19 +2803,35 @@ window.addEventListener('message', ({ data }) => {
             startupReady('history-load');
             break;
         case 'session-error':
+            sessionSaveFailed = true;
+            renderHistorySaveStatus();
             lastRecovery = undefined;
             get('history-save-error').textContent = uiText('No se pudo guardar la sesión. Comprueba el espacio y el tamaño de los adjuntos.');
             showError(get('history-save-error').textContent);
             break;
+        case 'session-saved':
+            sessionSaveFailed = false;
+            renderHistorySaveStatus();
+            break;
         case 'history-save-error':
             if (data.revision !== historyRevision) break;
+            historySaving = false;
+            historySaveFailed = true;
+            renderHistorySaveStatus();
             get('history-save-error').textContent = data.error;
             get('retry-history-save').hidden = false;
             break;
         case 'history-saved':
             if (data.revision !== historyRevision) break;
-            get('history-save-error').textContent = '';
-            get('retry-history-save').hidden = true;
+            historySaving = false;
+            historySaveFailed = false;
+            historyIndexFailed = !!data.indexError;
+            renderHistorySaveStatus();
+            get('history-save-error').textContent = historyIndexFailed ? uiText('No se pudo actualizar el índice de este espacio de trabajo.') : '';
+            get('retry-history-save').hidden = !historyIndexFailed;
+            break;
+        case 'global-history-open':
+            if (conversations.has(data.id)) openConversation(data.id);
             break;
         case 'history-action': {
             const entry = conversations.get(data.id);

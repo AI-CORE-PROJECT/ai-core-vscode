@@ -1,7 +1,7 @@
 const { uiText, setLanguage, resolveLanguage } = require('../media/language');
 const vscode = require('vscode');
 const { existsSync } = require('node:fs');
-const { open, realpath, stat } = require('node:fs/promises');
+const { mkdir, open, realpath, stat } = require('node:fs/promises');
 const { homedir } = require('node:os');
 const { tmpdir } = require('node:os');
 const { basename, extname, isAbsolute, join, relative, resolve, sep } = require('node:path');
@@ -21,6 +21,8 @@ const { createWorktree } = require('./worktree');
 const { registerTurnReview } = require('./turn-review');
 
 const { isChatImage, packHistory, unpackHistory, recoveryWithinLimit } = require('./chat-history');
+const { workspaceHistoryKey, updateWorkspaceIndex, readWorkspaceIndexes, searchWorkspaceIndexes,
+    writeHistoryFile, consumeHistoryRequest } = require('./global-history');
 
 const providers = {
     codex: { name: 'Codex', company: 'OpenAI', executable: 'codex', login: ['login'], logout: ['logout'], read: readCodexAccount, readQuota: readCodexUsage },
@@ -255,7 +257,107 @@ function activate(context) {
         }
     }
     const history = context.workspaceState.get('chatHistorySnapshot');
+    const isHistoryEnabled = () => context.workspaceState.get('chatHistorySnapshot')?.persistent ??
+        context.workspaceState.get('chatHistoryEnabled', true);
     let historyWrites = Promise.resolve();
+    const workspaceUri = vscode.workspace.workspaceFile ?? (folders.length === 1 ? folders[0].uri : undefined);
+    const indexedWorkspace = workspaceUri && ['file', 'vscode-remote'].includes(workspaceUri.scheme) && {
+        uri: workspaceUri.toString(), name: vscode.workspace.name || basename(workspaceUri.path),
+    };
+    const indexDirectory = join(context.globalStorageUri.fsPath, 'chat-search');
+    const requestDirectory = join(context.globalStorageUri.fsPath, 'chat-open');
+    const requestFilename = uri => workspaceHistoryKey(uri) + '.json';
+    let pendingHistoryOpen;
+    let revealHistoryConversation;
+    let indexError = false;
+    async function refreshHistoryIndex(entries) {
+        if (!indexedWorkspace) return;
+        try {
+            await updateWorkspaceIndex(indexDirectory, indexedWorkspace, entries);
+            indexError = false;
+        } catch {
+            indexError = true;
+        }
+    }
+    async function receiveHistoryRequest() {
+        try {
+            const request = await consumeHistoryRequest(join(requestDirectory, requestFilename(indexedWorkspace.uri)));
+            if (!request) return;
+            pendingHistoryOpen = request;
+            await vscode.commands.executeCommand('ai-core.chat.focus');
+            await revealHistoryConversation?.();
+        } catch {
+            void vscode.window.showErrorMessage(uiText('No se pudo abrir la conversación guardada.'));
+        }
+    }
+    if (indexedWorkspace) {
+        const requestWatcher = vscode.workspace.createFileSystemWatcher(
+            new vscode.RelativePattern(vscode.Uri.file(requestDirectory), requestFilename(indexedWorkspace.uri)));
+        context.subscriptions.push(requestWatcher,
+            requestWatcher.onDidCreate(() => { if (vscode.window.state.focused) void receiveHistoryRequest(); }),
+            requestWatcher.onDidChange(() => { if (vscode.window.state.focused) void receiveHistoryRequest(); }),
+            vscode.window.onDidChangeWindowState(state => {
+                if (state.focused) void receiveHistoryRequest();
+            }));
+    }
+    async function searchGlobalHistory() {
+        const picker = vscode.window.createQuickPick();
+        picker.title = uiText('Buscar en el historial global');
+        picker.placeholder = uiText('Busca por título, mensaje, espacio de trabajo o proveedor');
+        picker.busy = true;
+        let indexes = [];
+        let hidden = false;
+        function updateResults() {
+            const date = new Intl.DateTimeFormat(locale.language, { dateStyle: 'medium', timeStyle: 'short' });
+            picker.items = searchWorkspaceIndexes(indexes, picker.value).map(result => ({
+                label: result.title.replace(/\$\(/g, '\\$('),
+                description: [result.workspace.name, providers[result.provider]?.name, result.updatedAt && date.format(result.updatedAt),
+                    result.archived && uiText('Archivada')].filter(Boolean).join(' · '),
+                detail: vscode.Uri.parse(result.workspace.uri).fsPath,
+                alwaysShow: true,
+                result,
+            }));
+        }
+        picker.onDidChangeValue(updateResults);
+        picker.onDidHide(() => { hidden = true; picker.dispose(); });
+        picker.onDidAccept(async () => {
+            const result = picker.selectedItems[0]?.result;
+            if (!result) return;
+            picker.hide();
+            try {
+                const request = { id: result.id, provider: result.provider, expires: Date.now() + 120000 };
+                if (result.workspace.uri === indexedWorkspace?.uri) {
+                    pendingHistoryOpen = request;
+                    await vscode.commands.executeCommand('ai-core.chat.focus');
+                    await revealHistoryConversation?.();
+                } else {
+                    const target = vscode.Uri.parse(result.workspace.uri);
+                    await vscode.workspace.fs.stat(target);
+                    await mkdir(requestDirectory, { recursive: true });
+                    await writeHistoryFile(join(requestDirectory, requestFilename(result.workspace.uri)), request);
+                    await vscode.commands.executeCommand('vscode.openFolder', target, true);
+                }
+            } catch {
+                void vscode.window.showErrorMessage(uiText('No se pudo abrir la conversación guardada.'));
+            }
+        });
+        picker.show();
+        try {
+            await historyWrites;
+            indexes = await readWorkspaceIndexes(indexDirectory);
+            if (!hidden) {
+                updateResults();
+                if (indexError) picker.placeholder = uiText('No se pudo actualizar el índice de este espacio de trabajo.');
+                else if (!indexes.length) picker.placeholder = uiText('Todavía no hay conversaciones guardadas para buscar.');
+            }
+        } catch {
+            if (!hidden) picker.hide();
+            void vscode.window.showErrorMessage(uiText('No se pudo leer el historial global.'));
+        } finally {
+            if (!hidden) picker.busy = false;
+        }
+    }
+    context.subscriptions.push(vscode.commands.registerCommand('aiCore.searchGlobalHistory', searchGlobalHistory));
     if (Array.isArray(history?.checkpoints)) {
         const checkpoints = history.checkpoints.filter(row => row?.[1]?.expires > Date.now());
         if (checkpoints.length !== history.checkpoints.length) {
@@ -263,6 +365,8 @@ function activate(context) {
                 .catch(() => notifyProject(uiText('No se pudieron eliminar las capturas caducadas.')));
         }
     }
+    historyWrites = historyWrites.then(() => refreshHistoryIndex(isHistoryEnabled()
+        ? history?.entries ?? context.workspaceState.get('chatHistory', []) : []));
     const toolCatalog = loadToolCatalog(join(homedir(), '.ai-core')).catch(() => []);
     const reviewTurnFiles = registerTurnReview(vscode, context, openFileLink, notifyProject);
     let selected = incoming?.provider ?? context.globalState.get('activeProvider', 'codex');
@@ -556,6 +660,29 @@ function activate(context) {
                     updateProfile(profile);
                     void refreshQuota(id);
                 }
+
+                revealHistoryConversation = async () => {
+                    if (!pendingHistoryOpen || !historyReady || disposed) return;
+                    const { id, provider, expires } = pendingHistoryOpen;
+                    pendingHistoryOpen = undefined;
+                    if (expires <= Date.now()) return;
+                    const stored = context.workspaceState.get('chatHistorySnapshot')?.entries ??
+                        context.workspaceState.get('chatHistory', []);
+                    if (!isHistoryEnabled() || !Object.hasOwn(providers, provider) ||
+                        !stored.some(([entryId, entry]) => entryId === id && entry.provider === provider)) {
+                        void vscode.window.showWarningMessage(uiText('La conversación guardada ya no está disponible.'));
+                        return;
+                    }
+                    if (preparing || activeTurn || chats.get(selected)?.active) {
+                        void vscode.window.showInformationMessage(uiText('Espera a que termine el turno actual para abrir otra conversación.'));
+                        return;
+                    }
+                    if (selected !== provider) {
+                        selected = provider;
+                        await refresh();
+                    }
+                    publish({ type: 'global-history-open', id });
+                };
 
                 const unreadTurns = new Map();
                 let notificationTurn;
@@ -889,17 +1016,19 @@ function activate(context) {
                     } else if (message?.type === 'session-save') {
                         const state = message.state;
                         historyWrites = historyWrites.then(async () => {
-                            const enabled = context.workspaceState.get('chatHistorySnapshot')?.persistent ??
-                                context.workspaceState.get('chatHistoryEnabled', true);
+                            const enabled = isHistoryEnabled();
                             if (enabled && !recoveryWithinLimit(state)) throw new Error('Recovery limit exceeded');
                             await context.workspaceState.update('chatRecovery', enabled && state || undefined);
+                            publish({ type: 'session-saved' });
                         }).catch(() => publish({ type: 'session-error' }));
+                    } else if (message?.type === 'global-history-search') {
+                        await searchGlobalHistory();
                     } else if (message?.type === 'history-load') {
                         try {
                             await historyWrites;
                             const snapshot = context.workspaceState.get('chatHistorySnapshot') ?? {
                                 entries: context.workspaceState.get('chatHistory', []),
-                                persistent: context.workspaceState.get('chatHistoryEnabled', true),
+                                persistent: isHistoryEnabled(),
                             };
                             if (!Array.isArray(snapshot.entries) || typeof snapshot.persistent !== 'boolean') {
                                 throw new Error('Invalid local history');
@@ -913,11 +1042,12 @@ function activate(context) {
                                     }
                                 }
                             }
-                            publish({ type: 'history-load', entries, restored: [...restored], persistent: snapshot.persistent,
+                            publish({ type: 'history-load', entries, restored: [...restored], persistent: snapshot.persistent, indexError,
                                 worktreeDraft: incoming && { provider: incoming.provider, text: incoming.text },
                                 recovery: snapshot.persistent ? context.workspaceState.get("chatRecovery") : undefined });
                             historyReady = true;
                             revealPendingResult();
+                            void revealHistoryConversation();
                             if (incoming) {
                                 incoming = undefined;
                                 await context.globalState.update(incomingKey, undefined);
@@ -950,7 +1080,8 @@ function activate(context) {
                             if (context.workspaceState.get('chatHistoryEnabled') !== undefined) {
                                 await context.workspaceState.update('chatHistoryEnabled', undefined);
                             }
-                            publish({ type: 'history-saved', revision: message.revision });
+                            await refreshHistoryIndex(persistent ? data : []);
+                            publish({ type: 'history-saved', revision: message.revision, indexError });
                         }).catch(() => publish({ type: 'history-save-error', revision: message.revision,
                             error: uiText('No se pudo guardar el historial local.') }));
                     } else if (message?.type === 'history-action' && !chat?.active) {
@@ -1078,10 +1209,12 @@ function activate(context) {
                     if (view.visible) publish({ type: 'interface-language', ...locale });
                 });
                 view.webview.html = render(css, script, logo, nonce, view.webview.cspSource, selected,
-                    [view.webview.asWebviewUri(mathScript), ...['language.js', 'file-icons.js', 'session.js', 'context.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name)))], locale.language, locale.preference);
+                    [view.webview.asWebviewUri(mathScript), ...['language.js', 'file-icons.js', 'session.js', 'context.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name)))], locale.language, locale.preference, isHistoryEnabled());
                 view.onDidDispose(() => {
                     visibility.dispose();
                     if (languageView === view.webview) languageView = undefined;
+                    historyReady = false;
+                    revealHistoryConversation = undefined;
                     disposed = true;
                     deliverFile = undefined;
                     interactions.cancel();
@@ -1097,9 +1230,10 @@ function activate(context) {
         }, { webviewOptions: { retainContextWhenHidden: true } }),
     );
     if (incoming) void vscode.commands.executeCommand('ai-core.chat.focus');
+    if (indexedWorkspace) void receiveHistoryRequest();
 }
 
-function render(css, script, logo, nonce, source, providerId, modules = [], language = 'es', preference = language) {
+function render(css, script, logo, nonce, source, providerId, modules = [], language = 'es', preference = language, historyEnabled = true) {
     const icon = name => `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"/></svg>`;
     return `<!doctype html>
 <html lang="${language}" data-language-preference="${preference}">
@@ -1192,6 +1326,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
     <header class="topbar">
         <span class="brand"><button id="active-provider" class="quiet" type="button" aria-expanded="false" aria-controls="settings">${icon("provider-" + providerId)}<span id="active-provider-name">${providers[providerId].name}</span></button></span>
         <div class="toolbar">
+            <span id="history-save-status" role="status">${historyEnabled ? 'Historial activado' : 'Historial desactivado'}</span>
             <div id="usage-warning" class="quota-alert" hidden>
                 <span class="quota-alert-icon" tabindex="0" role="img" aria-label="Cuota" aria-describedby="quota-tooltip">${icon("usage")}<span id="quota-badge-count" aria-hidden="true"></span></span>
                 <div id="quota-tooltip" role="tooltip"></div>
@@ -1275,7 +1410,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                             <label for="save-history">${icon("history")}Guardar historial local</label>
                             <p id="history-setting-help" class="settings-help">Conserva conversaciones, borradores y mensajes en cola con sus adjuntos en este espacio de trabajo.</p>
                         </div>
-                        <input id="save-history" class="settings-switch" type="checkbox" role="switch" aria-describedby="history-setting-help">
+                        <input id="save-history" class="settings-switch" type="checkbox" role="switch" aria-describedby="history-setting-help"${historyEnabled ? ' checked' : ''}>
                     </div>
                     <div class="preference-permission">
                         <label for="turn-notifications">${icon("bell")}Notificaciones</label>
@@ -1333,6 +1468,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     <input id="history-search" type="search" placeholder="Buscar conversaciones" aria-label="Buscar conversaciones">
                     <button id="clear-history-search" class="quiet" type="button" aria-label="Limpiar b&#250;squeda" title="Limpiar b&#250;squeda (Esc)" hidden>${icon("close")}</button>
                 </div>
+                <button id="global-history-search" class="quiet" type="button">${icon("search")}<span>Buscar en todos los espacios</span></button>
                 <div class="history-filters">
                     <span id="history-count"></span>
                     <button id="show-archived" class="quiet" type="button" aria-pressed="false">${icon("archive")}<span>Mostrar archivadas</span></button>

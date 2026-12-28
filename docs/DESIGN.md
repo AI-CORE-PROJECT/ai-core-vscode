@@ -2,6 +2,8 @@
 
 The view title is **AI-CORE CHAT**. Inside the sidebar, the header shows the active provider name.
 
+The header reports the local history setting, in-progress saves and errors. **Buscar en todos los espacios** opens a native VS Code picker from the history list.
+
 - The toolbar has controls for new chat and settings. The active provider icon and name in the header open settings. The Copilot mark uses [VS Code Codicons](https://github.com/microsoft/vscode-codicons/blob/main/src/icons/copilot.svg) under its [license](https://github.com/microsoft/vscode-codicons/blob/main/LICENSE). It separates saved preferences from the active account and shows available quota alongside the account actions.
 - The sidebar opens on history, with search, an archive filter, conversation previews and a visible new-conversation action. The empty thread displays the [AI-CORE logo](../media/ai-core.svg). The Activity Bar uses a [thin outline icon](../media/ai-core-activity.svg) colored by the VS Code theme.
 - A conversation shows its title and actions above a scrolling transcript. The transcript scrolls inside the panel while the toolbar and composer remain in view. User messages appear in right-aligned bubbles. Assistant responses use the main column. Message actions appear below each message on hover or keyboard focus. Turn activity, groups and individual steps start collapsed. Only user interaction opens them. Waiting for approval, failed commands and history restoration must never expand them. Preserve manually opened details when a live turn finishes. The expanded list puts failures first, groups consecutive successful commands and bounds previews. The expanded turn and composer share a file review card with per-file actions and native diffs.

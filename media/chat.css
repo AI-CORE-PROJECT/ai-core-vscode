@@ -136,6 +136,9 @@ body.starting #chat-layout { visibility: hidden; }
 #active-provider-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .toolbar, .composer-controls, .model-controls { display: flex; align-items: center; gap: 4px; }
 .toolbar { flex: none; flex-wrap: nowrap; white-space: nowrap; }
+#history-save-status { color: var(--vscode-descriptionForeground); font-size: 11px; }
+#history-save-status[data-error="true"] { color: var(--vscode-errorForeground); }
+#global-history-search { display: flex; align-items: center; gap: 6px; align-self: flex-start; }
 .quiet { color: inherit; background: transparent; }
 .quiet:hover:where(:not(:disabled)) { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
 main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; margin: 0; gap: 0; }

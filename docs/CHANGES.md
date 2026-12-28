@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Expand **Completado** to see the steps for that turn. Local history retains a bounded preview of each step's output.
+
+- The **Guardar historial local** switch shows the workspace preference as soon as the chat opens and starts enabled in new workspaces.
+
+- Search saved chats across workspaces by title or message and open the result in its original workspace. The chat header shows whether local history is enabled, saving or in error.
+
 - Photos in sent messages open in the image viewer and restore with local history. Recovery preserves pending photo attachments and keeps restored queues paused.
 
 - Chat renders nested lists and quotes, task checkboxes, aligned tables, LaTeX, Mermaid previews and collapsible sections. External HTTPS image previews load on request.

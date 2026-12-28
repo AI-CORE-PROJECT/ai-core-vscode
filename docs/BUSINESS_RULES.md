@@ -15,5 +15,6 @@
 - The composer accepts up to three text or code attachments and editor selections in total. Individual text files are limited to 32,000 bytes. Editor selections are capped at 32,000 characters.
 - Editing a message or regenerating a response forks the conversation. Retry prepares a draft so the user can review it before sending again.
 - Local history persistence defaults to enabled in workspaces without a saved preference. The settings dialog controls retention in AI-CORE. Returning to history keeps a running turn in its original conversation. Local history includes pending drafts and queued messages with their attachments. Restored queues start paused. Archiving changes the history view. Deletion affects AI-CORE records. The provider may retain separate session data, and completed tool actions already took effect.
+- Global search covers AI-CORE conversations saved in indexed folders and saved multi-root workspaces. Disabling local history removes that workspace's index. Provider-native conversations retain their separate history.
 
 See the [chat guide](features/chat.md) for the UI and the [data contracts](DATA_CONTRACTS.md) for the persistence projection.

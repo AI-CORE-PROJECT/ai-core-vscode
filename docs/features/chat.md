@@ -115,8 +115,12 @@ Select a photo in a message to open it at a larger size. Local history saves pho
 
 AI-CORE loads saved conversations for the selected provider when the sidebar opens. **Guardar historial local** is enabled by default for a workspace without a saved preference. Change it in **Ajustes** and select **Guardar cambios**.
 
+Select **Buscar en todos los espacios** in the history view to search saved AI-CORE chats by title, message text, workspace or provider. Results show the workspace, provider and last activity date and include archived chats. Selecting a result opens the conversation in its original workspace. Open an existing workspace once after updating AI-CORE to add its saved conversations to the index. The header shows the current history setting, pending saves and errors.
+
 Codex also lists up to 50 recent native conversations per local workspace folder. Select one to load up to its latest 30 turns. The first follow-up resumes that Codex session. Native session metadata and retention stay with Codex. Claude Code and GitHub Copilot display AI-CORE's local history. See the [rules and limits](../BUSINESS_RULES.md) and [storage reference](../DATA_CONTRACTS.md).
 
+
+Expand **Completado** to see the commands and other steps for that turn. Select a step to inspect its captured output. Local history keeps up to 4,096 characters per step and labels truncated output. Older chats can show steps without output.
 
 ## Account quota
 
