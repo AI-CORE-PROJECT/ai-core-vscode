@@ -40,6 +40,18 @@ test('Markdown preserves readable formula source and renders prose structure', (
     assert.equal(body.children[1].children[0].tag, 'code');
 });
 
+test('Adjacent equivalent status symbols share an icon within each message', () => {
+    const source = readFileSync(join(__dirname, '../media/markdown.js'), 'utf8');
+    const append = vm.runInNewContext(source + '\nappendProse', {
+        document: { createElement: node }, icon: node, uiText: value => value,
+    });
+    const body = node('p');
+    append(body, '✅ ✔ ☑ ✓ Listo ❌✖❎✗ Error ⚠️ 🟡 Aviso ⏳ 🕒 Espera ✅ ✅ ');
+    assert.deepEqual(body.children.filter(child => child.tag).map(child => child.children[0].tag),
+        ['lucide-circle-check', 'lucide-circle-x', 'lucide-triangle-alert', 'lucide-clock', 'lucide-circle-check']);
+    assert.equal(body.textContent, ' Listo  Error  Aviso  Espera  ');
+});
+
 test('Git mentions and inline references render Lucide icons', () => {
     const source = readFileSync(join(__dirname, '../media/markdown.js'), 'utf8');
     const render = vm.runInNewContext(source + '\nrenderReply', {

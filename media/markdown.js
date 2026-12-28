@@ -41,11 +41,24 @@ const repositoryMention = /^(?:repositorios?|repositor(?:y|ies)|\u4ed3\u5e93)$/i
 
 function appendProse(container, text) {
     const fragments = text.split(/((?:[✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?|(?<![\p{L}\p{N}_])(?:ramas?|branches|branch|repositorios?|repositor(?:y|ies))(?![\p{L}\p{N}_])|\u5206\u652f|\u4ed3\u5e93))/giu);
+    let previousIcon;
+    let spacing = '';
     for (const fragment of fragments) {
         if (!fragment) continue;
+        if (previousIcon && /^[ \t]+$/.test(fragment)) {
+            spacing = fragment;
+            continue;
+        }
         const mention = branchMention.test(fragment) ? 'git-branch' :
             repositoryMention.test(fragment) ? 'book' : undefined;
         const spec = proseIcons.get(fragment.replace(/\uFE0F$/, '')) ?? (mention ? [mention] : undefined);
+        if (previousIcon && previousIcon === spec?.[0]) {
+            spacing = '';
+            continue;
+        }
+        if (spacing) container.append(spacing);
+        spacing = '';
+        previousIcon = mention ? undefined : spec?.[0];
         if (spec) {
             const [name, label, tone] = spec;
             const glyph = document.createElement('span');
@@ -65,6 +78,7 @@ function appendProse(container, text) {
             container.append(fragment);
         }
     }
+    if (spacing) container.append(spacing);
 }
 
 function appendInline(container, text, format = true) {

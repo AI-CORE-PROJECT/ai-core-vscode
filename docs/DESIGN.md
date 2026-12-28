@@ -29,10 +29,11 @@ of including raw MCP request payloads in the transcript.
 
 
 Lucide icons identify branch and repository mentions in chat prose.
+Consecutive equivalent symbols in plain text share one icon.
 Inline Git references use a branch icon for names such as `origin/main` and
 a tag icon for commit hashes.
-Links keep their icons and labels together. Tables fit their content and scroll
-when wider than the panel. Code blocks use a compact copy toolbar, with export
+Links and Git references keep their icons beside their text. Table cells wrap
+to fit the panel and tables scroll when their minimum width exceeds it. Code blocks use a compact copy toolbar, with export
 for patches. Formula tooltips retain the original LaTeX source.
 Completed-turn metadata sits in the activity header.
 

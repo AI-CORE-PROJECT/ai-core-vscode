@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Chat adds Lucide branch and tag icons to inline Git branch references and commit hashes.
+- Chat displays one icon for consecutive symbols with the same meaning.
+
+- Chat adds Lucide branch and tag icons beside inline Git references. Table cells wrap to fit narrow panels.
 
 ## 0.4.5
 

@@ -1762,7 +1762,7 @@ button.activity-copy:has(.ui-icon) {
 .message-body table {
     border-collapse: separate;
     border-spacing: 0;
-    inline-size: max-content;
+    max-inline-size: 100%;
     font-variant-numeric: tabular-nums;
     white-space: normal;
     line-height: 1.45;
@@ -1772,6 +1772,7 @@ button.activity-copy:has(.ui-icon) {
     padding: 7px 10px;
     text-align: start;
     vertical-align: middle;
+    overflow-wrap: anywhere;
 }
 .message-body :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--border-subtle); }
 .message-body tbody tr + tr td { border-block-start: 1px solid var(--border-subtle); }
@@ -1788,11 +1789,20 @@ button.activity-copy:has(.ui-icon) {
 .message-body tbody tr:hover { background-color: var(--vscode-list-hoverBackground); }
 .prose-icon { display: inline-flex; vertical-align: -.16em; color: var(--text-secondary); }
 .prose-icon .ui-icon { width: 1.12em; height: 1.12em; stroke-width: 2; }
+.git-reference {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: .25em;
+    max-inline-size: 100%;
+}
+.git-reference > code {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
 .git-reference > .ui-icon {
     width: 1.12em;
     height: 1.12em;
-    margin-inline-end: .25em;
-    vertical-align: -.16em;
+    margin-block-start: .22em;
     color: var(--text-secondary);
     stroke-width: 2;
 }
