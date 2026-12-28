@@ -1,10 +1,10 @@
 # Sidebar design
 
-- The toolbar has controls for new chat, settings and profile. Settings, profile and permissions use compact popup panels.
-- The start screen shows recent conversations when available. The empty chat area displays the same [AI-CORE SVG](../media/ai-core.svg) used by the Activity Bar.
-- A conversation shows its title and actions above a scrolling transcript. User messages appear in right-aligned bubbles. Assistant responses use the main column. Tool activity appears in expandable entries.
-- The composer stays at the bottom. Attachment previews can be removed before sending. The permission and model controls reflect the active integration.
-- The Webview uses VS Code theme variables for menu, text, input and selection colors. Icons use the current foreground color where appropriate. Buttons have text or accessible labels, and overlay panels support keyboard dismissal.
-- The Webview renders permitted Markdown elements through DOM nodes and text. Long code and wide tables scroll within their containers.
+- The toolbar has controls for new chat and settings. The active provider name in the header also opens the settings dialog. It separates saved preferences from the active account and shows available quota alongside the account actions.
+- The sidebar opens on history, with search, an archive filter, conversation previews and a visible new-conversation action. The empty thread displays the same [AI-CORE SVG](../media/ai-core.svg) used by the Activity Bar.
+- A conversation shows its title and actions above a scrolling transcript. The transcript scrolls inside the panel while the toolbar and composer remain in view. User messages appear in right-aligned bubbles. Assistant responses use the main column. Message actions appear below each message on hover or keyboard focus. The turn activity header shows step and failure counts. The expanded list puts failures first, groups consecutive successful commands and bounds previews. A separate card lists changed files and expandable diffs when available.
+- The compact composer uses the sidebar width and accepts draft text while a turn is running. The queue above it shows pending messages, their order and the controls for editing or cancelling them. Attachment previews can be removed before sending. The permission control reflects the active integration. One model button opens the model and reasoning effort selectors.
+- The Webview maps panel, card, muted surface, border and text tokens to VS Code theme variables with browser fallbacks. Icons use the current foreground color where appropriate. Buttons have text or accessible labels, and overlay panels support keyboard dismissal.
+- The Webview renders permitted Markdown elements through DOM nodes and text. Web and file links use the same underlined style and show their destination on hover or keyboard focus. Long code, tool output and wide tables scroll within their containers. Workspace image thumbnails stay within the transcript column.
 
 The source of truth is the [Webview template](../src/extension.js), [shared styles](../media/chat.css) and [rendering code](../media/chat.js). The logo change described here is present in the workspace source and requires a fresh package to reach an installed copy.

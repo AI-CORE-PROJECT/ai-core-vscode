@@ -28,9 +28,28 @@ class ClaudeChat {
         this.requestPermission = requestPermission;
         this.publish = publish;
         this.sessions = new Map();
+        this.quotaWindows = new Map();
     }
 
     async listModels() { return claudeModels; }
+
+    readQuota() {
+        return [...this.quotaWindows.values()].filter(window => !window.resetsAt || window.resetsAt > Date.now() / 1000);
+    }
+
+    updateQuota(info) {
+        const windows = info?.unifiedWindows ?? { [info?.rateLimitType]: info };
+        for (const [kind, minutes] of [['five_hour', 300], ['seven_day', 10080]]) {
+            const window = windows[kind];
+            if (!Number.isFinite(window?.utilization) || window.utilization < 0) continue;
+            const reset = window.resetsAt;
+            this.quotaWindows.set(kind, {
+                usedPercent: window.utilization * 100,
+                windowDurationMins: minutes,
+                resetsAt: Number.isFinite(reset) && reset > 0 ? (reset >= 1e12 ? reset / 1000 : reset) : null,
+            });
+        }
+    }
 
     async send(text, images, conversation, model, effort, cwd, mode, context, prior, instructions) {
         if (this.active || this.closed) return;
@@ -69,6 +88,8 @@ class ClaudeChat {
             }
             if (message.type === 'system' && message.subtype === 'init' && typeof message.session_id === 'string') {
                 this.sessions.set(conversation, { id: message.session_id, cwd: session?.cwd ?? cwd });
+            } else if (message.type === 'rate_limit_event') {
+                this.updateQuota(message.rate_limit_info);
             } else if (message.type === 'stream_event') {
                 const event = message.event;
                 if (event?.delta?.stop_reason === 'max_tokens') truncated = true;
@@ -79,13 +100,19 @@ class ClaudeChat {
                 const response = blocks.filter(block => block.type === 'text').map(block => block.text).join('\n\n');
                 if (response) this.publish({ type: 'reply', item, text: response });
                 for (const block of blocks.filter(block => block.type === 'tool_use')) {
-                    this.publish({ type: 'activity', item: block.id, label: block.name, status: 'inProgress' });
+                    const kind = { Bash: 'command', Edit: 'file', MultiEdit: 'file', Write: 'file', WebSearch: 'search', WebFetch: 'search' }[block.name];
+                    const heading = block.input?.command || block.input?.file_path || block.input?.query || block.input?.url;
+                    this.publish({ type: 'activity', item: block.id, kind, label: block.name, heading, status: 'inProgress',
+                        changes: kind === 'file' && typeof block.input?.file_path === 'string'
+                            ? [{ path: block.input.file_path, operation: block.name === 'Write' ? undefined : 'update' }] : undefined });
                 }
             } else if (message.type === 'user') {
                 for (const block of message.message?.content ?? []) {
-                    if (block.type === 'tool_result') this.publish({
-                        type: 'activity', item: block.tool_use_id, status: block.is_error ? 'failed' : 'completed',
-                    });
+                    if (block.type !== 'tool_result') continue;
+                    const detail = typeof block.content === 'string' ? block.content : Array.isArray(block.content)
+                        ? block.content.filter(item => item.type === 'text').map(item => item.text).join('\n') : '';
+                    this.publish({ type: 'activity', item: block.tool_use_id,
+                        status: block.is_error ? 'failed' : 'completed', detail: detail.slice(0, 24000) });
                 }
             } else if (message.type === 'result') {
                 result = message;
@@ -108,10 +135,12 @@ class ClaudeChat {
         this.child = undefined;
         this.cancel = undefined;
         this.active = false;
+        truncated ||= result?.subtype === 'error_max_turns';
         this.publish({
-            type: 'done', interrupted: stopped, truncated,
-            error: stopped || (result && !result.is_error && result.subtype === 'success')
-                ? '' : 'Claude Code no completó la respuesta. Comprueba el CLI, la sesión y los permisos.',
+            type: 'done', interrupted: stopped, cancellationUnconfirmed: stopped, truncated,
+            error: stopped || truncated || (result && !result.is_error && result.subtype === 'success')
+                ? '' : !result ? 'Se cerró la conexión con Claude Code antes de recibir el resultado.' :
+                    'Claude Code no completó la respuesta. Comprueba el CLI, la sesión y los permisos.',
         });
     }
 
@@ -205,7 +234,11 @@ class CopilotChat {
                 this.publish({ type: 'delta', item: this.turn.item, text: update.content.text });
             } else if (['tool_call', 'tool_call_update'].includes(update.sessionUpdate)) {
                 if (update.sessionUpdate === 'tool_call') this.turn.item = 'copilot-' + ++this.turn.sequence;
-                this.publish({ type: 'activity', item: update.toolCallId, label: update.title, status: update.status });
+                const kind = { execute: 'command', edit: 'file', delete: 'file', move: 'file', search: 'search', fetch: 'search' }[update.kind];
+                const changes = update.content?.filter(item => item.type === 'diff' && typeof item.path === 'string')
+                    .map(item => ({ path: item.path, oldText: item.oldText?.slice(0, 12000), newText: item.newText?.slice(0, 12000) }));
+                this.publish({ type: 'activity', item: update.toolCallId, kind, heading: kind ? update.title : undefined,
+                    label: update.title, status: update.status, changes: changes?.length ? changes : undefined });
             } else if (update.sessionUpdate === 'config_option_update') {
                 const session = this.turn.session;
                 if (session) {
@@ -291,12 +324,15 @@ class CopilotChat {
             if (result.stopReason === 'cancelled') turn.stopped = true;
             if (result.stopReason === 'refusal') error = 'Copilot rechazó la solicitud.';
         } catch {
-            if (!turn.stopped) error = 'Copilot no completó la solicitud. Comprueba que Copilot CLI está instalado y que has iniciado sesión.';
+            if (turn.stopped) turn.cancellationUnconfirmed = true;
+            else error = this.closed ? 'Se perdió la conexión con Copilot CLI.' :
+                'Copilot no completó la solicitud. Comprueba la conexión y la sesión de Copilot CLI.';
             this.dispose();
         } finally {
             this.turn = undefined;
             this.active = false;
-            if (!turn.rejected) this.publish({ type: 'done', interrupted: !!turn.stopped, truncated, error });
+            if (!turn.rejected) this.publish({ type: 'done', interrupted: !!turn.stopped,
+                cancellationUnconfirmed: turn.cancellationUnconfirmed, truncated, error });
         }
     }
 

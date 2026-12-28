@@ -10,4 +10,4 @@ The extension loads from [package.json](../package.json). The [extension host](.
 
 ## Planned functionality
 
-The product scope in the [README](../README.md) includes discovery of AI-CORE agents and skills, a slash-command menu and the `/create-agent` milestone. These are roadmap items. The current implementation also leaves account quota, binary PDF and Word attachments, and shared endpoint, temperature and output-limit controls pending.
+The product scope in the [README](../README.md) includes discovery of AI-CORE agents and skills, a slash-command menu and the `/create-agent` milestone. These are roadmap items. The current implementation also leaves binary PDF and Word attachments and shared endpoint, temperature and output-limit controls pending.

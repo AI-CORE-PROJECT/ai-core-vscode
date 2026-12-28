@@ -3,7 +3,7 @@
   "displayName": "AI-CORE",
   "description": "A unified AI agent workspace for VS Code, powered by AI-CORE.",
   "publisher": "ai-core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "engines": {
     "vscode": "^1.100.0"
@@ -46,6 +46,13 @@
     "configuration": {
       "title": "AI-CORE",
       "properties": {
+        "aiCore.turnNotifications": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["always", "background", "off"],
+          "default": "always",
+          "description": "Show VS Code notifications when turns end. Background mode requires an unfocused VS Code window and a turn lasting at least 15 seconds."
+        },
         "aiCore.codexExecutable": {
           "type": "string",
           "scope": "application",

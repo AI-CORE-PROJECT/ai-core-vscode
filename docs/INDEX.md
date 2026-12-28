@@ -5,6 +5,7 @@
 - [Project overview](PROJECT.md) for what ships today and what is planned.
 - [Chat and provider guide](features/chat.md) for signing in, composing messages and managing conversations.
 - [Development and local installation](DEVELOPMENT.md) for running, testing and installing the extension.
+- [Changes](CHANGES.md) for recent updates.
 
 ## Maintainer reference
 

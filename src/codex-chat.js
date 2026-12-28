@@ -1,4 +1,5 @@
 const { spawn } = require('node:child_process');
+const { resolve } = require('node:path');
 const { createInterface } = require('node:readline');
 
 const permissionModes = {
@@ -88,7 +89,11 @@ class CodexChat {
                 this.publish({ type: 'reply', item: params.item.id, text: params.item.text });
             } else if (message.method === 'turn/completed') {
                 const status = params.turn.status;
-                this.finish(status === 'failed' ? 'Codex could not complete the response.' : '', status === 'interrupted');
+                const info = params.turn.error?.codexErrorInfo;
+                const errorKind = typeof info === 'string' ? info : Object.keys(info ?? {})[0];
+                const connectionLost = ['responseStreamDisconnected', 'responseStreamConnectionFailed'].includes(errorKind);
+                const failure = connectionLost ? 'Se perdió la conexión con Codex.' : 'Codex no pudo completar la respuesta.';
+                this.finish(status === 'failed' ? failure : '', status === 'interrupted');
             } else if (message.method === 'thread/tokenUsage/updated') {
                 const usage = params.tokenUsage?.last;
                 if (usage) this.publish({ type: 'usage', input: usage.inputTokens, output: usage.outputTokens });
@@ -103,34 +108,58 @@ class CodexChat {
     publishActivity(item, completed) {
         let label;
         let detail;
+        let kind;
+        let heading;
+        let changes;
         switch (item.type) {
             case 'webSearch':
-                label = 'Web search';
-                detail = item.query || item.action?.query || item.action?.url;
+                kind = 'search';
+                label = 'Búsqueda web';
+                heading = item.query || item.action?.query || item.action?.url;
+                detail = heading;
                 break;
             case 'commandExecution':
-                label = 'Command';
-                detail = [item.command, item.cwd].filter(Boolean).join('\n');
+                kind = 'command';
+                label = 'Comando';
+                heading = item.command;
+                detail = [item.command, item.aggregatedOutput].filter(Boolean).join('\n');
                 break;
             case 'fileChange':
-                this.fileChanges.set(item.id, item.changes);
-                label = 'File changes';
-                detail = item.changes.map(change => change.path + '\n' + change.diff).join('\n\n');
+                kind = 'file';
+                this.fileChanges.set(item.id, item.changes ?? []);
+                label = 'Cambios en archivos';
+                changes = (item.changes ?? []).filter(change => typeof change.path === 'string').map(change => {
+                    const diff = change.diff || '';
+                    const lines = diff.split('\n');
+                    const added = lines.filter(line => line.startsWith('+') && !line.startsWith('+++ ')).length;
+                    const removed = lines.filter(line => line.startsWith('-') && !line.startsWith('--- ')).length;
+                    const operation = typeof change.kind === 'string' ? change.kind : change.kind?.type;
+                    return { path: change.path, added, removed, diff: diff.slice(0, 24000),
+                        operation: ['add', 'delete', 'update'].includes(operation) ? operation : undefined };
+                });
+                break;
+            case 'collabAgentToolCall':
+                label = 'Subagentes';
+                for (const [thread, state] of Object.entries(item.agentsStates ?? {})) {
+                    if (typeof state?.status === 'string') this.agentStates.set(thread, state.status);
+                }
                 break;
             case 'mcpToolCall':
-                label = 'MCP tool';
+                label = 'Herramienta MCP';
                 detail = item.server + ' / ' + item.tool;
                 break;
             case 'dynamicToolCall':
-                label = 'Tool';
+                label = 'Herramienta';
                 detail = item.tool;
                 break;
             default:
                 return;
         }
         this.publish({
-            type: 'activity', item: item.id, label, detail: detail?.slice(0, 24000),
-            status: item.status ?? (completed ? 'completed' : 'inProgress'),
+            type: 'activity', item: item.id, label, kind, heading, changes,
+            detail: detail?.slice(0, 24000), durationMs: item.durationMs, exitCode: item.exitCode,
+            status: !completed ? (item.status || 'inProgress') :
+                (Number.isInteger(item.exitCode) && item.exitCode !== 0 ? 'failed' : item.status || 'completed'),
         });
     }
 
@@ -172,8 +201,8 @@ class CodexChat {
             await this.initialize();
             const { data } = await this.request('model/list', {});
             this.models = data;
-            return data.map(({ model, displayName, isDefault, supportedReasoningEfforts }) => ({
-                model, displayName, isDefault, supportedReasoningEfforts,
+            return data.map(({ model, displayName, isDefault, defaultReasoningEffort, supportedReasoningEfforts, inputModalities }) => ({
+                model, displayName, isDefault, defaultReasoningEffort, supportedReasoningEfforts, inputModalities,
             }));
         } catch {
             if (!this.active && !this.models) this.dispose();
@@ -181,13 +210,68 @@ class CodexChat {
         }
     }
 
-    async send(text, images, conversation, model, effort, cwd, permissionMode = 'manual', context, prior, instructions) {
+    async listThreads(directories) {
+        await this.initialize();
+        const threads = new Map();
+        const normalize = path => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
+        const roots = new Set(directories.map(normalize));
+        await Promise.all(directories.map(async cwd => {
+            const result = await this.request('thread/list', {
+                cwd, limit: 50, sortKey: 'updated_at', sourceKinds: ['cli', 'vscode', 'appServer'],
+            });
+            for (const thread of result.data ?? []) {
+                if (typeof thread.id !== 'string' || typeof thread.cwd !== 'string' || !roots.has(normalize(thread.cwd)) ||
+                    thread.ephemeral || thread.status?.type === 'active') continue;
+                threads.set(thread.id, {
+                    id: thread.id,
+                    cwd: thread.cwd,
+                    title: (thread.name || thread.preview || 'Conversación de Codex').slice(0, 100),
+                    preview: (thread.preview || '').slice(0, 180),
+                    createdAt: thread.createdAt * 1000,
+                    updatedAt: thread.updatedAt * 1000,
+                });
+            }
+        }));
+        return [...threads.values()];
+    }
+
+    async readThread(threadId) {
+        await this.initialize();
+        let turns;
+        try {
+            const result = await this.request('thread/turns/list', {
+                threadId, limit: 30, sortDirection: 'desc', itemsView: 'full',
+            });
+            turns = (result.data ?? []).slice().reverse();
+        } catch {
+            const result = await this.request('thread/read', { threadId, includeTurns: true });
+            turns = (result.thread?.turns ?? []).slice(-30);
+        }
+        return turns.flatMap(turn => (turn.items ?? []).flatMap(item => {
+            const role = item.type === 'userMessage' ? 'user' : item.type === 'agentMessage' ? 'assistant' : undefined;
+            if (!role) return [];
+            const text = role === 'user'
+                ? (item.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n')
+                : item.text;
+            return typeof text === 'string' && text.trim() ? [{ id: item.id, role, text: text.slice(0, 100000) }] : [];
+        }));
+    }
+
+    async send(text, images, conversation, model, effort, cwd, permissionMode = 'manual', context, prior, instructions, storedThreadId) {
         if (this.active || this.closed) return;
+        this.agentStates = new Map();
         this.active = true;
         this.publish({ type: 'sent', text, images });
         try {
             await this.initialize();
             this.threadId = this.threads.get(conversation);
+            if (!this.threadId && storedThreadId) {
+                const { thread } = await this.request('thread/resume', {
+                    threadId: storedThreadId, excludeTurns: true, cwd, ...permissionModes[permissionMode],
+                });
+                this.threadId = thread.id;
+                this.threads.set(conversation, this.threadId);
+            }
             const hadThread = !!this.threadId;
             if (!hadThread) {
                 this.threadId = await this.startThread(cwd, instructions);
@@ -244,13 +328,14 @@ class CodexChat {
         for (const controller of this.interactions.values()) controller.abort();
         this.interactions.clear();
         this.fileChanges.clear();
-        this.publish({ type: 'done', error, interrupted });
+        const parallelWork = [...this.agentStates.values()].some(status => ['pendingInit', 'running'].includes(status));
+        this.publish({ type: 'done', error, interrupted, parallelWork });
     }
 
     dispose() {
         if (this.closed) return;
         this.closed = true;
-        this.finish('The Codex session ended.');
+        this.finish('Se perdió la conexión con la sesión de Codex.');
         for (const complete of this.pending.values()) complete(true);
         this.pending.clear();
         this.output.close();

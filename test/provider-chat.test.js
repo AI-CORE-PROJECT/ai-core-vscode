@@ -1,4 +1,4 @@
-﻿const assert = require('node:assert/strict');
+const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -154,4 +154,57 @@ test('Codex restores text context only on a fresh thread and preserves permissio
     assert.equal(requests[2].params.input[0].text, 'Follow-up');
     assert.equal(requests[2].params.sandboxPolicy.type, 'dangerFullAccess');
     assert.equal(events.at(-1).interrupted, true);
+});
+
+test('Codex loads workspace history and resumes the stored thread without replaying it', async () => {
+    const { CodexChat } = require('../src/codex-chat');
+    const { resolve } = require('node:path');
+    const workspace = resolve('synthetic-workspace');
+    const requests = [];
+    const chat = Object.assign(Object.create(CodexChat.prototype), {
+        threads: new Map(), interactions: new Map(), fileChanges: new Map(),
+        publish() {},
+        async initialize() {},
+        async request(method, params) {
+            requests.push({ method, params });
+            switch (method) {
+                case 'thread/list':
+                    assert.equal(params.cwd, workspace);
+                    return { data: [
+                        { id: 'stored-thread', cwd: workspace, preview: 'Prior work', createdAt: 1, updatedAt: 2 },
+                        { id: 'other-thread', cwd: resolve('other-workspace') },
+                        { id: 'ephemeral-thread', cwd: workspace, ephemeral: true },
+                        { id: 'active-thread', cwd: workspace, status: { type: 'active' } },
+                    ] };
+                case 'thread/turns/list':
+                    throw new Error('Unsupported method');
+                case 'thread/read':
+                    return { thread: { turns: [{ items: [
+                        { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: 'Previous question' }] },
+                        { id: 'reply', type: 'agentMessage', text: 'Previous answer' },
+                    ] }] } };
+                case 'thread/resume':
+                    assert.equal(params.threadId, 'stored-thread');
+                    return { thread: { id: 'stored-thread' } };
+                case 'turn/start':
+                    assert.equal(params.threadId, 'stored-thread');
+                    assert.equal(params.input[0].text, 'Follow-up');
+                    return { turn: { id: 'new-turn' } };
+                default:
+                    assert.fail('Unexpected method: ' + method);
+            }
+        },
+    });
+    const [thread, ...others] = await chat.listThreads([workspace]);
+    assert.deepEqual(others, []);
+    assert.equal(thread.title, 'Prior work');
+    assert.equal(thread.updatedAt, 2000);
+    assert.deepEqual(await chat.readThread(thread.id), [
+        { id: 'prompt', role: 'user', text: 'Previous question' },
+        { id: 'reply', role: 'assistant', text: 'Previous answer' },
+    ]);
+    await chat.send('Follow-up', [], 'codex:stored-thread', '', '', workspace, 'manual', '', 'Previous question', '', thread.id);
+    chat.finish('');
+    assert.deepEqual(requests.map(({ method }) => method),
+        ['thread/list', 'thread/turns/list', 'thread/read', 'thread/resume', 'turn/start']);
 });
