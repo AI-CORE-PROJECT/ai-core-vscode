@@ -186,7 +186,7 @@ function renderQuota(data) {
             ? ' (en ' + quotaCountdown(quota, now) + ')' : '';
         reset.textContent = (kind === 'extra' && cap === uiText('No reportado') ? uiText('Sin tope reportado') : uiText('Tope: ') + cap) +
             uiText(' \u00b7 Reset: ') + resetAt + countdown;
-        if (kind === 'extra' && cap === uiText('No reportado')) reset.title = uiText('El proveedor no ha comunicado un tope para este saldo.');
+        if (kind === 'extra' && cap === uiText('No reportado')) reset.dataset.tooltip = uiText('El proveedor no ha comunicado un tope para este saldo.');
         row.append(label);
         if (Number.isFinite(free)) {
             const availableText = document.createElement('span');
@@ -466,7 +466,7 @@ function renderAccount() {
         apiBilling ? uiText('Facturaci\u00f3n de API') : uiText('Cr\u00e9ditos y uso');
     for (const button of accountPageButtons) {
         button.hidden = apiBilling && button.dataset.accountPage === 'plan';
-        button.title = button.querySelector('span').textContent + uiText(' \u00b7 Abrir en el navegador');
+        button.dataset.tooltip = button.querySelector('span').textContent + uiText(' \u00b7 Abrir en el navegador');
     }
     get('profile-active').hidden = !active;
     get('account-selection-help').hidden = active;
@@ -573,6 +573,19 @@ const supportedImage = /^image\/(png|jpeg|webp|gif)$/;
 let conversation;
 let activeProvider;
 let activeName;
+const conversationProviderNames = { codex: 'Codex', claude: 'Claude Code', copilot: 'GitHub Copilot' };
+
+function historyProvider(meta, provider, current, origin) {
+    if (!current) return;
+    const badge = document.createElement('span');
+    badge.className = 'history-pill';
+    badge.append(icon('provider-' + provider), current);
+    meta.append(badge);
+    if (!origin || origin === current) return;
+    const source = document.createElement('span');
+    source.textContent = uiText('Creado con ') + origin;
+    meta.append(source);
+}
 let connected = false;
 let historyLoading = true;
 // Keep the real layout mounted while the initial responses arrive in any order.
@@ -622,6 +635,62 @@ function thumbnail({ url, name }) {
     image.alt = name;
     return image;
 }
+
+const controlTooltip = document.createElement('div');
+controlTooltip.id = 'control-tooltip';
+controlTooltip.className = 'chat-link-tooltip';
+controlTooltip.popover = 'manual';
+controlTooltip.setAttribute('role', 'tooltip');
+document.body.append(controlTooltip);
+let tooltipOwner;
+let tooltipDelay;
+
+function hideControlTooltip() {
+    clearTimeout(tooltipDelay);
+    if (!tooltipOwner) return;
+    if (tooltipOwner.getAttribute('aria-describedby') === controlTooltip.id) {
+        tooltipOwner.removeAttribute('aria-describedby');
+    }
+    tooltipOwner = undefined;
+    controlTooltip.hidePopover();
+}
+
+function scheduleControlTooltip(event) {
+    const owner = event.target.closest('[data-tooltip]');
+    if (owner === tooltipOwner) return;
+    hideControlTooltip();
+    if (!owner?.dataset.tooltip || event.target.closest('a, .chat-link-preview')) return;
+    tooltipOwner = owner;
+    tooltipDelay = setTimeout(() => {
+        if (!owner.isConnected || !owner.getClientRects().length || !owner.dataset.tooltip) {
+            hideControlTooltip();
+            return;
+        }
+        controlTooltip.textContent = owner.dataset.tooltip;
+        if (!owner.hasAttribute('aria-describedby')) owner.setAttribute('aria-describedby', controlTooltip.id);
+        controlTooltip.showPopover();
+        const rect = owner.getBoundingClientRect();
+        const left = Math.min(rect.left, innerWidth - controlTooltip.offsetWidth - 8);
+        const above = rect.top - controlTooltip.offsetHeight - 6;
+        const below = Math.min(rect.bottom + 6, innerHeight - controlTooltip.offsetHeight - 8);
+        controlTooltip.style.left = Math.max(8, left) + 'px';
+        controlTooltip.style.top = Math.max(8, above >= 8 ? above : below) + 'px';
+    }, 350);
+}
+
+document.addEventListener('pointerover', scheduleControlTooltip);
+document.addEventListener('pointerout', event => {
+    if (tooltipOwner && !tooltipOwner.contains(event.relatedTarget)) hideControlTooltip();
+});
+document.addEventListener('focusin', event => {
+    if (event.target.matches(':focus-visible')) scheduleControlTooltip(event);
+});
+document.addEventListener('focusout', hideControlTooltip);
+document.addEventListener('pointerdown', hideControlTooltip, true);
+document.addEventListener('keydown', hideControlTooltip, true);
+document.addEventListener('scroll', hideControlTooltip, true);
+window.addEventListener('resize', hideControlTooltip);
+window.addEventListener('blur', hideControlTooltip);
 
 const linkTooltip = document.createElement('div');
 linkTooltip.id = 'chat-link-tooltip';
@@ -911,7 +980,7 @@ function zoomableImage(image) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'quiet image-zoom-trigger';
-    button.title = uiText('Ampliar imagen');
+    button.dataset.tooltip = uiText('Ampliar imagen');
     button.setAttribute('aria-label', uiText('Ampliar imagen: ') + image.alt);
     button.append(image);
     button.addEventListener('click', () => {
@@ -961,20 +1030,20 @@ function addCopyAction(container, text) {
     copy.type = 'button';
     copy.className = 'quiet copy-reply';
     copy.append(icon('copy'));
-    copy.title = uiText('Copiar mensaje');
-    copy.setAttribute('aria-label', copy.title);
+    copy.dataset.tooltip = uiText('Copiar mensaje');
+    copy.setAttribute('aria-label', copy.dataset.tooltip);
     let feedbackTimer;
     copy.addEventListener('click', async () => {
         try {
             await navigator.clipboard.writeText(text);
             copy.replaceChildren(icon('check'));
-            copy.title = uiText('Copiado');
-            copy.setAttribute('aria-label', copy.title);
+            copy.dataset.tooltip = uiText('Copiado');
+            copy.setAttribute('aria-label', copy.dataset.tooltip);
             clearTimeout(feedbackTimer);
             feedbackTimer = setTimeout(() => {
                 copy.replaceChildren(icon('copy'));
-                copy.title = uiText('Copiar mensaje');
-                copy.setAttribute('aria-label', copy.title);
+                copy.dataset.tooltip = uiText('Copiar mensaje');
+                copy.setAttribute('aria-label', copy.dataset.tooltip);
             }, 1200);
         } catch {
             showError('No se pudo copiar.');
@@ -1090,13 +1159,13 @@ function updateControls() {
     send.disabled = activeHere || draftBlocked;
     send.classList.toggle('turn-finished', !!conversation && conversation === finishedConversation &&
         !locked && connected && !transcriptLoad && !readingImages && !imageBlocked);
-    send.title = draftError || uiText('Enviar el mensaje');
+    send.dataset.tooltip = draftError || uiText('Enviar el mensaje');
     enqueue.hidden = !activeHere && !queue?.items.length;
     enqueue.disabled = enqueue.hidden || draftBlocked || queueFull;
-    enqueue.title = draftError || (queueFull ? uiText('La cola est\u00e1 llena') : uiText('Enviar este mensaje cuando le toque en la cola'));
+    enqueue.dataset.tooltip = draftError || (queueFull ? uiText('La cola est\u00e1 llena') : uiText('Enviar este mensaje cuando le toque en la cola'));
     steer.hidden = !activeHere;
     steer.disabled = steer.hidden || draftBlocked || queueFull || !!stopMode;
-    steer.title = draftError || (queueFull ? uiText('La cola est\u00e1 llena') : uiText('Detener el turno activo y enviar este mensaje al terminar'));
+    steer.dataset.tooltip = draftError || (queueFull ? uiText('La cola est\u00e1 llena') : uiText('Detener el turno activo y enviar este mensaje al terminar'));
     get('stop').hidden = !activeHere;
     get('stop').disabled = !!stopMode;
     get('stop-background').hidden = !busy;
@@ -1154,8 +1223,8 @@ function photoCarousel(tray) {
         button.type = 'button';
         button.hidden = true;
         button.className = direction < 0 ? 'previous-photo' : 'next-photo';
-        button.title = uiText(label);
-        button.setAttribute('aria-label', button.title);
+        button.dataset.tooltip = uiText(label);
+        button.setAttribute('aria-label', button.dataset.tooltip);
         button.append(icon('chevron'));
         button.addEventListener('click', () => {
             const step = strip.children[1]?.offsetLeft - strip.children[0].offsetLeft || strip.clientWidth;
@@ -1182,8 +1251,8 @@ function renderAttachments() {
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.append(icon('close'));
-        remove.title = uiText('Quitar ') + attachment.name;
-        remove.setAttribute('aria-label', remove.title);
+        remove.dataset.tooltip = uiText('Quitar ') + attachment.name;
+        remove.setAttribute('aria-label', remove.dataset.tooltip);
         remove.addEventListener('click', () => {
             if (submitting) return;
             attachments = attachments.filter(entry => entry !== attachment);
@@ -1200,8 +1269,8 @@ function renderAttachments() {
         item.className = 'file-chip';
         remove.type = 'button';
         remove.append(icon('close'));
-        remove.title = uiText('Quitar ') + file.name;
-        remove.setAttribute('aria-label', remove.title);
+        remove.dataset.tooltip = uiText('Quitar ') + file.name;
+        remove.setAttribute('aria-label', remove.dataset.tooltip);
         remove.addEventListener('click', () => {
             if (submitting) return;
             fileContext = fileContext.filter(entry => entry !== file);
@@ -1210,7 +1279,7 @@ function renderAttachments() {
         const label = document.createElement('span');
         label.className = 'attached-file-name';
         label.textContent = file.name;
-        item.title = file.name;
+        item.dataset.tooltip = file.name;
         item.append(fileIcon(file.name), label, remove);
         tray.append(item);
     }
@@ -1441,7 +1510,7 @@ function addActivityCopy(container, label, detail) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'quiet activity-copy';
-    button.title = label;
+    button.dataset.tooltip = label;
     button.setAttribute('aria-label', label);
     button.append(icon('copy'));
     let timer;
@@ -1449,12 +1518,12 @@ function addActivityCopy(container, label, detail) {
         try {
             await navigator.clipboard.writeText(detail.textContent);
             button.replaceChildren(icon('check'));
-            button.title = uiText('Copiado');
-            button.setAttribute('aria-label', button.title);
+            button.dataset.tooltip = uiText('Copiado');
+            button.setAttribute('aria-label', button.dataset.tooltip);
             clearTimeout(timer);
             timer = setTimeout(() => {
                 button.replaceChildren(icon('copy'));
-                button.title = label;
+                button.dataset.tooltip = label;
                 button.setAttribute('aria-label', label);
             }, 1500);
         } catch {
@@ -1543,7 +1612,7 @@ function renderActivityStep(step, record) {
     if (kind === 'command') {
         main.textContent = commandLabel || record.label || uiText('Comando');
     }
-    main.title = command || (record.changes?.length
+    main.dataset.tooltip = command || (record.changes?.length
         ? record.changes.map(change => changeSummary(change, change.path)).join('\n')
         : main.textContent);
     const meta = document.createElement('span');
@@ -1552,7 +1621,7 @@ function renderActivityStep(step, record) {
         Number.isInteger(record.exitCode) && record.exitCode !== 0 && 'exit ' + record.exitCode,
         Number.isFinite(record.durationMs) && turnDuration(record.durationMs),
     ].filter(Boolean).join(' · ');
-    if (Number.isInteger(record.exitCode)) meta.title = uiText('Código de salida · ') + record.exitCode;
+    if (Number.isInteger(record.exitCode)) meta.dataset.tooltip = uiText('Código de salida · ') + record.exitCode;
     step.row.dataset.status = status || '';
     step.row.dataset.kind = kind || record.label || uiText('Herramienta');
     step.row.dataset.taskIcon = typeIcon;
@@ -1564,7 +1633,7 @@ function renderActivityStep(step, record) {
     const state = document.createElement('span');
     state.className = 'activity-state';
     if (stateIcon) {
-        state.title = stateLabel;
+        state.dataset.tooltip = stateLabel;
         const accessible = document.createElement('span');
         accessible.className = 'visually-hidden';
         accessible.textContent = stateLabel;
@@ -1624,7 +1693,7 @@ function renderActivityStep(step, record) {
         const line = lines.findLast(text => /error|exception|denied|failed|not found|no se|permiso/i.test(text));
         step.reason.textContent = line?.trim().slice(0, 180) ||
             (Number.isInteger(record.exitCode) ? uiText('El comando terminó con código ') + record.exitCode : uiText('La herramienta falló.'));
-        step.reason.title = step.reason.textContent;
+        step.reason.dataset.tooltip = step.reason.textContent;
         if (!output) step.detail.textContent = step.reason.textContent;
     }
 }
@@ -1677,9 +1746,9 @@ function updateActivityGroup(activity) {
             : countLabel + (complete === entries.length && kind === 'command' ? (complete === 1 ? uiText(' completado') : uiText(' completados')) : '')) +
             (errors ? ' \u00b7 ' + errors + (errors === 1 ? uiText(' error') : uiText(' errores')) : '') + total;
         if (kind === 'command' && complete === entries.length) {
-            category.label.title = category.label.textContent;
+            category.label.dataset.tooltip = category.label.textContent;
             category.label.textContent = entries.length === 1 ? uiText('Ha ejecutado un comando') : uiText('Ha ejecutado comandos');
-        } else category.label.removeAttribute('title');
+        } else delete category.label.dataset.tooltip;
         syncActivityRows(category.body, entries);
         groups.push(category.node);
     }
@@ -1688,7 +1757,7 @@ function updateActivityGroup(activity) {
     const latest = active ?? rows.findLast(row => row.dataset.summary);
     const label = activity.completedLabel || (activity.live ? uiText('Trabajando\u2026') : uiText('Actividad del turno'));
     if (activity.status.textContent !== label) activity.status.textContent = label;
-    activity.status.title = !activity.completedLabel && (latest?.dataset.invocation || latest?.dataset.summary) || label;
+    activity.status.dataset.tooltip = !activity.completedLabel && (latest?.dataset.invocation || latest?.dataset.summary) || label;
     const task = activity.live ? latest?.dataset.summary ?? '' : '';
     const taskIcon = latest?.dataset.taskIcon || 'terminal';
     const preview = activity.currentStep;
@@ -1698,7 +1767,7 @@ function updateActivityGroup(activity) {
         text.textContent = task;
         preview.replaceChildren(icon(taskIcon), text);
         preview.dataset.taskIcon = taskIcon;
-        preview.title = latest.dataset.invocation || task;
+        preview.dataset.tooltip = latest.dataset.invocation || task;
     }
 }
 
@@ -1720,7 +1789,7 @@ function addCodeToolbar(code) {
     copy.type = 'button';
     copy.className = 'quiet code-copy';
     copy.setAttribute('aria-label', uiText('Copiar c\u00f3digo'));
-    copy.title = uiText('Copiar c\u00f3digo');
+    copy.dataset.tooltip = uiText('Copiar c\u00f3digo');
     copy.append(icon('copy'));
     const feedback = document.createElement('span');
     feedback.className = 'code-copy-feedback';
@@ -1743,7 +1812,7 @@ function addCodeToolbar(code) {
     const language = document.createElement('span');
     language.className = 'code-language';
     language.textContent = pre.dataset.language;
-    language.title = language.textContent;
+    language.dataset.tooltip = language.textContent;
     toolbar.append(language, feedback, copy);
     if (/^(?:diff --git |--- [^\n]+\r?\n\+\+\+ )/m.test(code.textContent)) {
         addAction(toolbar, uiText('Guardar parche'), () => vscode.postMessage({ type: 'export', format: 'patch', text: code.textContent }));
@@ -1753,7 +1822,7 @@ function addCodeToolbar(code) {
 }
 
 function addRecord(record, index) {
-    const message = addMessage(record.role === 'user' ? 'You' : activeName, record.text, record.images);
+    const message = addMessage(record.role === 'user' ? 'You' : (conversationProviderNames[record.provider] ?? activeName), record.text, record.images);
     const actions = document.createElement('div');
     actions.className = 'message-actions';
     if (record.role === 'assistant') {
@@ -1792,7 +1861,7 @@ function addAction(container, label, action, tooltip, iconName) {
         element.append(icon(iconName));
         element.setAttribute('aria-label', label);
     } else element.append(label);
-    if (tooltip) element.title = tooltip;
+    if (tooltip) element.dataset.tooltip = tooltip;
     if (action) {
         element.type = 'button';
         element.addEventListener('click', action);
@@ -2091,6 +2160,25 @@ function historySnippet(text) {
         .replace(/\s+/g, ' ').trim();
 }
 
+function updateHistoryExpansion(list, limit) {
+    const toggle = list.nextElementSibling;
+    const expanded = toggle.getAttribute('aria-expanded') === 'true';
+    toggle.hidden = list.childElementCount <= limit;
+    toggle.querySelector('span').textContent = uiText(expanded ? 'Ver menos chats' : 'Ver todos los chats');
+    for (const [index, row] of Array.from(list.children).entries()) {
+        row.hidden = !expanded && index >= limit && !row.classList.contains('history-item-running');
+    }
+}
+
+for (const [id, limit] of [['history', 3], ['global-history', 2]]) {
+    const list = get(id);
+    list.nextElementSibling.addEventListener('click', event => {
+        const toggle = event.currentTarget;
+        toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
+        updateHistoryExpansion(list, limit);
+    });
+}
+
 function renderHistory() {
     renderHistorySaveStatus();
     const history = get('history');
@@ -2103,15 +2191,16 @@ function renderHistory() {
     const stopHadFocus = document.activeElement === stop;
     get('history-stop-slot').append(stop);
     const runningTitle = conversations.get(turnConversation)?.title;
-    stop.title = runningTitle ? uiText('Detener respuesta en curso: ') + runningTitle : uiText('Detener respuesta en curso');
-    stop.setAttribute('aria-label', stop.title);
-    const entries = [...conversations].reverse().filter(([, entry]) => entry.provider === activeProvider && (entry.records.length || entry.storedThreadId))
+    stop.dataset.tooltip = runningTitle ? uiText('Detener respuesta en curso: ') + runningTitle : uiText('Detener respuesta en curso');
+    stop.setAttribute('aria-label', stop.dataset.tooltip);
+    const entries = [...conversations].reverse().filter(([, entry]) => entry.records.length || (entry.provider === activeProvider && entry.storedThreadId))
         .sort(([, a], [, b]) => Number(!!b.pinned) - Number(!!a.pinned) || (b.updatedAt || 0) - (a.updatedAt || 0));
     if (!get('recent').hidden) historyPosition = scroll.scrollTop;
     history.replaceChildren();
     for (const [id, entry] of entries) {
         if (entry.archived && !showArchived) continue;
         if (query && !entry.title.toLowerCase().includes(query) &&
+            !conversationProviderNames[entry.provider]?.toLowerCase().includes(query) &&
             !entry.preview?.toLowerCase().includes(query) &&
             !entry.records.some(record => record.text?.toLowerCase().includes(query))) continue;
         const button = document.createElement('button');
@@ -2119,9 +2208,10 @@ function renderHistory() {
         button.className = 'quiet history-open';
         const title = document.createElement('strong');
         title.textContent = entry.title;
-        title.title = entry.title;
+        title.dataset.tooltip = entry.title;
         const meta = document.createElement('span');
         meta.className = 'history-meta';
+        historyProvider(meta, entry.provider, conversationProviderNames[entry.provider], conversationProviderNames[entry.originProvider]);
         const running = id === turnConversation && busy;
         const queued = followUps.get(id)?.items.length;
         const dateLabel = relativeDate(entry.updatedAt);
@@ -2130,7 +2220,7 @@ function renderHistory() {
             date.className = 'history-date';
             const timestamp = new Date(entry.updatedAt);
             date.dateTime = timestamp.toISOString();
-            date.title = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'long', timeStyle: 'short' }).format(timestamp);
+            date.dataset.tooltip = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'long', timeStyle: 'short' }).format(timestamp);
             date.append(icon('clock'), dateLabel);
             meta.append(date);
         }
@@ -2158,7 +2248,7 @@ function renderHistory() {
         preview.textContent = historySnippet(entry.records.findLast(record => record.text)?.text ?? '') ||
             historySnippet(entry.preview ?? '') || uiText('Mensaje con adjuntos');
         button.append(title, meta, preview);
-        button.addEventListener('click', () => openConversation(id));
+        button.addEventListener('click', () => openWithConversationProvider(id));
         const row = document.createElement('div');
         row.className = 'history-item';
         row.classList.toggle('history-item-running', running);
@@ -2166,23 +2256,27 @@ function renderHistory() {
         menu.className = 'history-actions';
         const summary = document.createElement('summary');
         summary.append(icon('ellipsis'));
-        summary.title = uiText('Acciones de ') + entry.title;
-        summary.setAttribute('aria-label', summary.title);
+        summary.dataset.tooltip = uiText('Acciones de ') + entry.title;
+        summary.setAttribute('aria-label', summary.dataset.tooltip);
         menu.append(summary);
         const actions = document.createElement('div');
         actions.className = 'popup';
-        for (const [label, action] of [
+        for (const [label, action, disabled] of [
+            [uiText('Cambiar de proveedor'), () => chooseConversationProvider(id), !canSwitchConversationProvider(id)],
             [uiText('Renombrar'), () => requestHistoryAction('rename', id)],
             [entry.pinned ? uiText('Desanclar') : uiText('Anclar'), () => toggleConversationFlag(id, 'pinned')],
             [entry.archived ? uiText('Desarchivar') : uiText('Archivar'), () => toggleConversationFlag(id, 'archived')],
+            [uiText('Abrir en un worktree'), () => openChatWorktree(id), readingImages],
             [uiText('Duplicar'), () => duplicateConversation(id)],
+            [uiText('Exportar Markdown'), () => exportMarkdown(id)],
+            [uiText('Exportar JSON'), () => exportJson(id)],
             [uiText('Borrar'), () => requestHistoryAction('delete', id)],
         ]) {
             const control = document.createElement('button');
             control.type = 'button';
             control.className = 'quiet';
             control.textContent = label;
-            control.disabled = busy || submitting;
+            control.disabled = busy || submitting || !!disabled;
             control.addEventListener('click', () => { menu.open = false; action(); });
             actions.append(control);
         }
@@ -2195,6 +2289,7 @@ function renderHistory() {
         if (tools.childElementCount) row.append(tools);
         history.append(row);
     }
+    updateHistoryExpansion(history, 3);
     const count = history.childElementCount;
     get('history-count').textContent = count + (count === 1 ? uiText(' conversaci\u00f3n') : uiText(' conversaciones'));
     if (stopHadFocus && busy && !stopMode) stop.focus({ preventScroll: true });
@@ -2210,7 +2305,7 @@ function renderHistory() {
     get('chat-actions').hidden = !active?.records.length && conversation !== turnConversation;
     const conversationTitle = get('conversation-title');
     conversationTitle.textContent = active?.title || uiText('Nueva conversación');
-    conversationTitle.title = conversationTitle.textContent;
+    conversationTitle.dataset.tooltip = conversationTitle.textContent;
     get('archive-chat').textContent = active?.archived ? uiText('Desarchivar') : uiText('Archivar');
     get('pin-chat').textContent = active?.pinned ? uiText('Desanclar') : uiText('Anclar');
     const providerStatus = get('provider-history-status');
@@ -2299,18 +2394,47 @@ function renderGlobalHistory({ entries = [], error }) {
         button.className = 'quiet history-open';
         const title = document.createElement('strong');
         title.textContent = entry.title;
-        title.title = entry.title;
+        title.dataset.tooltip = entry.title;
         const meta = document.createElement('span');
         meta.className = 'history-meta';
-        meta.textContent = [entry.workspace.name, entry.providerName, relativeDate(entry.updatedAt),
-            entry.archived && uiText('Archivada')].filter(Boolean).join(' · ');
-        button.append(title, meta);
-        button.addEventListener('click', () => vscode.postMessage({
-            type: 'global-history-select', workspace: entry.workspace.uri, id: entry.id,
-        }));
-        row.append(button);
+        historyProvider(meta, entry.provider, entry.providerName, entry.originProviderName);
+        meta.append([relativeDate(entry.updatedAt), entry.archived && uiText('Archivada')].filter(Boolean).join(' · '));
+        const heading = document.createElement('span');
+        heading.className = 'history-global-heading';
+        const workspace = document.createElement('span');
+        workspace.className = 'history-workspace';
+        workspace.textContent = entry.workspace.name;
+        workspace.dataset.tooltip = entry.workspace.name;
+        heading.append(workspace, title);
+        button.append(heading);
+        if (typeof entry.preview === 'string') {
+            const snippet = historySnippet(entry.preview);
+            if (snippet) {
+                const preview = document.createElement('span');
+                preview.className = 'history-preview';
+                preview.textContent = snippet;
+                button.append(preview);
+            }
+        }
+        button.append(meta);
+        const openGlobal = showActions => vscode.postMessage({
+            type: 'global-history-select', workspace: entry.workspace.uri, id: entry.id, showActions,
+        });
+        button.addEventListener('click', () => openGlobal(false));
+        const tools = document.createElement('div');
+        tools.className = 'history-row-tools';
+        const actions = document.createElement('button');
+        actions.type = 'button';
+        actions.className = 'quiet';
+        actions.dataset.tooltip = uiText('Acciones de ') + entry.title;
+        actions.setAttribute('aria-label', actions.dataset.tooltip);
+        actions.append(icon('ellipsis'));
+        actions.addEventListener('click', () => openGlobal(true));
+        tools.append(actions);
+        row.append(button, tools);
         history.append(row);
     }
+    updateHistoryExpansion(history, 2);
     const status = get('global-history-status');
     status.hidden = !!entries.length;
     status.textContent = error || uiText(get('history-search').value.trim()
@@ -2402,23 +2526,27 @@ function duplicateConversation(sourceId) {
     updateConversation(copy);
     conversations.set(id, copy);
     saveHistory();
-    openConversation(id);
+    openWithConversationProvider(id);
 }
 get('duplicate-chat').addEventListener('click', () => duplicateConversation(conversation));
-get('export-chat').addEventListener('click', () => {
-    const entry = currentEntry();
+get('export-chat').addEventListener('click', () => exportMarkdown(conversation));
+get('export-json').addEventListener('click', () => exportJson(conversation));
+
+function exportMarkdown(id) {
+    const entry = conversations.get(id);
     get('chat-actions').open = false;
     vscode.postMessage({ type: 'export', text: '# ' + entry.title + '\n\n' + entry.records.map(describeRecord).join('\n\n') });
-});
-get('export-json').addEventListener('click', () => {
-    const { runtimeId, resumeId, records, ...entry } = currentEntry();
+}
+
+function exportJson(id) {
+    const { runtimeId, resumeId, records, ...entry } = conversations.get(id);
     get('chat-actions').open = false;
     vscode.postMessage({ type: 'export', format: 'json', text: JSON.stringify({
         ...entry,
-        id: conversation,
+        id,
         records: records.map(({ images, context, ...record }) => record),
     }, null, 2) });
-});
+}
 
 function showTurnResult() {
     const result = turnResults.get(conversation);
@@ -2475,10 +2603,10 @@ function updateEfforts() {
     effort.replaceChildren(...options);
     effort.hidden = options.length === 1;
     get('effort-label').hidden = effort.hidden;
-    effort.title = uiText('Esfuerzo de razonamiento');
-    get('attach-files').title = modelAllowsImages() ? uiText('Adjuntar archivos e imágenes') : uiText('Este modelo o sesión solo admite adjuntos de texto');
-    get('attach').title = get('attach-files').title;
-    model.title = model.selectedOptions[0]?.textContent || uiText('Modelo');
+    effort.dataset.tooltip = uiText('Esfuerzo de razonamiento');
+    get('attach-files').dataset.tooltip = modelAllowsImages() ? uiText('Adjuntar archivos e imágenes') : uiText('Este modelo o sesión solo admite adjuntos de texto');
+    get('attach').dataset.tooltip = get('attach-files').dataset.tooltip;
+    model.dataset.tooltip = model.selectedOptions[0]?.textContent || uiText('Modelo');
     updateControls();
 }
 
@@ -2515,8 +2643,8 @@ function updateModelPicker() {
     effortSummary.textContent = level || '';
     effortSummary.hidden = !level;
     const label = busy ? uiText('Modelo y esfuerzo del pr\u00f3ximo mensaje') : uiText('Cambiar modelo y esfuerzo');
-    modelPicker.title = label + ': ' + value;
-    modelPicker.setAttribute('aria-label', modelPicker.title);
+    modelPicker.dataset.tooltip = label + ': ' + value;
+    modelPicker.setAttribute('aria-label', modelPicker.dataset.tooltip);
 }
 
 function saveModelPreference() {
@@ -2565,7 +2693,7 @@ function renderPermissions() {
         option.append(icon(iconName), content);
         if (canSelect) {
             option.type = 'button';
-            option.title = description;
+            option.dataset.tooltip = description;
             option.classList.add('quiet');
             option.setAttribute('aria-pressed', String(id === mode));
             option.autofocus = id === mode;
@@ -2584,7 +2712,7 @@ function renderPermissions() {
     if (!canSelect) {
         permissionsLabel.textContent = profile.options.find(([id]) => id === (defaultApprovals?.copilot ?? 'default'))?.[2] || uiText('Permisos');
     }
-    permissions.title = canSelect ? uiText('Cambiar el modo de aprobaci\u00f3n: ') + permissionsLabel.textContent
+    permissions.dataset.tooltip = canSelect ? uiText('Cambiar el modo de aprobaci\u00f3n: ') + permissionsLabel.textContent
         : uiText('Consultar los modos de aprobaci\u00f3n de Copilot CLI');
 }
 
@@ -2743,6 +2871,7 @@ window.addEventListener('message', ({ data }) => {
             showError(chatErrorSource);
             renderAttachments();
             renderHistory();
+            updateHistoryExpansion(get('global-history'), 2);
             showInteraction(true);
             document.dispatchEvent(new Event('interface-language'));
             break;
@@ -2765,7 +2894,7 @@ window.addEventListener('message', ({ data }) => {
             }
             if (data.unavailable) {
                 requestedModels = false;
-                modelPicker.title = uiText('No se pudieron consultar los modelos. Actualiza la cuenta en Ajustes.');
+                modelPicker.dataset.tooltip = uiText('No se pudieron consultar los modelos. Actualiza la cuenta en Ajustes.');
             }
             break;
         }
@@ -2799,6 +2928,12 @@ window.addEventListener('message', ({ data }) => {
             break;
         }
         case 'agent-chosen':
+            if (data.switchProvider) {
+                if ((conversation && data.source !== conversation) || !canSwitchConversationProvider(data.source)) break;
+                pendingProviderConversation = { id: data.source, provider: data.provider, switchProvider: true };
+                vscode.postMessage({ type: 'select', provider: data.provider });
+                break;
+            }
             if (data.source !== conversation || !currentEntry() || busy || submitting || readingImages) break;
             pendingDraft = { provider: data.provider, text: handoffSummary(currentEntry()) };
             vscode.postMessage({ type: 'select', provider: data.provider });
@@ -2883,6 +3018,7 @@ window.addEventListener('message', ({ data }) => {
             break;
         case 'global-history-open':
             if (conversations.has(data.id)) openConversation(data.id);
+            if (data.showActions && conversation === data.id) get('chat-actions').open = true;
             break;
         case 'global-history-list':
             if (data.revision === globalHistoryRevision) renderGlobalHistory(data);
@@ -3179,7 +3315,7 @@ window.addEventListener('message', ({ data }) => {
                             exitCode: item.exitCode, durationMs: item.durationMs, outputTruncated: item.outputTruncated });
                     } else if (item.text) {
                         entry.records.push({
-                            id: crypto.randomUUID(), role: 'assistant', text: item.text,
+                            id: crypto.randomUUID(), role: 'assistant', provider: entry.provider, text: item.text,
                             interrupted: !!data.interrupted || !!data.error || !!data.truncated,
                         });
                     }
@@ -3302,6 +3438,7 @@ window.addEventListener('message', ({ data }) => {
             headerProvider.querySelector('use').setAttribute('href', '#icon-provider-' + data.provider);
             get('chat').hidden = false;
             showProviderPermissions(data.provider, data.name, connected);
+            openPendingProviderConversation(data);
             openPendingDraft();
             get('chat-status').hidden = connected;
             updateControls();
@@ -3318,7 +3455,7 @@ window.addEventListener('message', ({ data }) => {
 
 function localizeProvider(name, status) {
     get('model-provider').setAttribute('aria-label', uiText('Cambiar agente · ') + name);
-    headerProvider.title = uiText('Proveedor activo: ') + name;
+    headerProvider.dataset.tooltip = uiText('Proveedor activo: ') + name;
     get('chat-status').textContent = status === 'loading' ? uiText('Consultando cuenta...')
         : uiText('Conecta {provider} desde Ajustes para empezar.').replace('{provider}', name);
 }

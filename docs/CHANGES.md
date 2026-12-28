@@ -1,5 +1,15 @@
 # Changes
 
+## 0.6.0
+
+- Show control hints and running commands in themed Webview tooltips with wrapped text.
+
+- Open a worktree or export a selected chat from its history card. Global cards can open the conversation menu in the original workspace.
+
+- Show the current and original chat providers and switch a conversation to another configured provider while keeping its history and draft.
+
+- Show the current workspace history under **Conversaciones relacionadas con el proyecto** and saved chats from other workspaces under **Conversaciones globales**, with expandable lists and workspace labels on global cards.
+
 ## 0.5.0
 
 - Show the current workspace history under **Chats del proyecto** and saved chats from other workspaces under **Chats globales**.

@@ -18,7 +18,7 @@ function setFormula(element, source, displayMode = false) {
             return;
         } catch { /* Keep incomplete or unsupported formulas readable. */ }
     }
-    element.title = source;
+    element.dataset.tooltip = source;
     element.textContent = readableFormula(source);
 }
 
@@ -73,7 +73,7 @@ function appendProse(container, text) {
             } else {
                 glyph.setAttribute('role', 'img');
                 glyph.setAttribute('aria-label', uiText(label));
-                glyph.title = uiText(label);
+                glyph.dataset.tooltip = uiText(label);
             }
             glyph.append(icon('lucide-' + name));
             container.append(glyph);

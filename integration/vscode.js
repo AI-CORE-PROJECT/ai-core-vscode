@@ -163,6 +163,16 @@ async function chat(provider) {
         send({ type: 'history-saved', revision: historyRevision });
         check(get('history-save-status').textContent === 'Historial activado', 'history status enabled');
         check(!get('global-history-search').closest('[hidden]'), 'global search available in history');
+        check(!document.body.querySelector('[title]'), 'webview uses custom hints');
+        const hintTarget = get('global-history-search');
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        hintTarget.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        await new Promise(resolve => setTimeout(resolve, 450));
+        const hint = get('control-tooltip');
+        check(hint.matches(':popover-open') && hint.textContent === hintTarget.dataset.tooltip,
+            'themed tooltip displays the translated hint');
+        hintTarget.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+        check(!hint.matches(':popover-open'), 'tooltip closes when leaving the control');
         const projectSection = get('project-history-title').closest('section');
         const globalSection = get('global-history-title').closest('section');
         check(projectSection.contains(get('history')) && projectSection.nextElementSibling === globalSection,
@@ -236,6 +246,29 @@ async function chat(provider) {
         send({ type: 'account-profile', provider, name: provider, status: 'connected' });
         openConversation(id);
         check(input.value === draft.text, 'original draft preserved');
+        const switchId = 'fixture-provider-switch';
+        conversations.set(switchId, {
+            title: 'Synthetic provider switch', provider, resumeId: 'old-session',
+            records: [{ role: 'assistant', text: 'Synthetic reply' }],
+        });
+        drafts.set(switchId, { provider, text: 'Synthetic draft', attachments: [], files: [] });
+        openStart();
+        const providerCard = [...get('history').children].find(row => row.textContent.includes('Synthetic provider switch'));
+        check(providerCard.querySelector('.history-meta').textContent.includes(conversationProviderNames[provider]),
+            'project card identifies its provider');
+        send({ type: 'agent-chosen', provider: destination, source: switchId, switchProvider: true });
+        send({ type: 'account-profile', provider: destination, name: destination, status: 'connected' });
+        const switched = conversations.get(switchId);
+        check(conversation === switchId && switched.provider === destination && switched.originProvider === provider &&
+            switched.resumeId === undefined && switched.records[0].provider === provider && input.value === 'Synthetic draft',
+            'switch provider keeps the conversation, reply attribution and draft and clears the old session');
+        openStart();
+        check(get('history').textContent.includes('Creado con ' + conversationProviderNames[provider]),
+            'switched chat displays its original provider');
+        conversations.delete(switchId);
+        drafts.delete(switchId);
+        send({ type: 'account-profile', provider, name: provider, status: 'connected' });
+        openConversation(id);
         input.focus();
         const typeCommand = text => {
             input.value = text;

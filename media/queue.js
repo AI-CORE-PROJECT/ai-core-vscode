@@ -19,7 +19,7 @@ function queueChip(symbol, label, warning, filename) {
     const chip = document.createElement('span');
     chip.className = 'queue-chip';
     chip.dataset.icon = symbol;
-    chip.title = warning || label;
+    chip.dataset.tooltip = warning || label;
     if (warning) chip.classList.add('queue-chip-warning');
     const value = document.createElement('span');
     value.textContent = label;
@@ -82,7 +82,7 @@ function renderFollowUps() {
     toggle.type = 'button';
     toggle.className = 'quiet queue-toggle';
     const wait = uiText('Esperan al cierre del turno y sus comandos');
-    toggle.title = queue.paused ? uiText(queue.paused) : wait;
+    toggle.dataset.tooltip = queue.paused ? uiText(queue.paused) : wait;
     toggle.setAttribute('aria-controls', 'queue-list');
     toggle.setAttribute('aria-expanded', String(!collapsed));
     const countLabel = document.createElement('span');
@@ -143,7 +143,7 @@ function renderFollowUps() {
             grip.className = 'quiet queue-grip';
             grip.draggable = true;
             grip.append(icon('grip'));
-            grip.title = uiText('Arrastrar o usar Alt + flecha arriba o abajo');
+            grip.dataset.tooltip = uiText('Arrastrar o usar Alt + flecha arriba o abajo');
             grip.setAttribute('aria-label', uiText('Reordenar mensaje ') + (index + 1));
             grip.addEventListener('dragstart', event => {
                 dragged = item;
@@ -191,7 +191,7 @@ function renderFollowUps() {
             cancel.type = 'button';
             cancel.className = 'quiet';
             cancel.textContent = uiText('Cancelar');
-            cancel.title = uiText('Salir sin guardar los cambios') + ' · Esc';
+            cancel.dataset.tooltip = uiText('Salir sin guardar los cambios') + ' · Esc';
             cancel.addEventListener('click', finishEditing);
             const save = document.createElement('button');
             save.type = 'button';
@@ -221,9 +221,9 @@ function renderFollowUps() {
         } else {
             const text = document.createElement('div');
             text.className = 'queue-message message-body';
-            text.title = (item.missingAttachments ? uiText('Faltan adjuntos · ') : '') + (item.text || uiText('Mensaje con adjuntos'));
+            text.dataset.tooltip = (item.missingAttachments ? uiText('Faltan adjuntos · ') : '') + (item.text || uiText('Mensaje con adjuntos'));
             text.id = 'queue-message-' + index;
-            renderReply(text, text.title, false);
+            renderReply(text, text.dataset.tooltip, false);
             const expand = document.createElement('button');
             expand.type = 'button';
             expand.className = 'quiet queue-icon-action queue-expand';
@@ -233,9 +233,9 @@ function renderFollowUps() {
             const syncPreview = () => {
                 text.classList.toggle('queue-message-expanded', !!item.expanded);
                 expand.setAttribute('aria-expanded', String(!!item.expanded));
-                expand.title = item.expanded ? uiText('Contraer mensaje') : uiText('Expandir mensaje');
-                expandLabel.textContent = expand.title;
-                expand.setAttribute('aria-label', expand.title);
+                expand.dataset.tooltip = item.expanded ? uiText('Contraer mensaje') : uiText('Expandir mensaje');
+                expandLabel.textContent = expand.dataset.tooltip;
+                expand.setAttribute('aria-label', expand.dataset.tooltip);
             };
             const togglePreview = () => {
                 item.expanded = !item.expanded;
@@ -252,8 +252,8 @@ function renderFollowUps() {
             trigger.type = 'button';
             trigger.className = 'quiet queue-more';
             trigger.append(icon('ellipsis'));
-            trigger.title = uiText('Opciones del mensaje');
-            trigger.setAttribute('aria-label', trigger.title + ' ' + (index + 1));
+            trigger.dataset.tooltip = uiText('Opciones del mensaje');
+            trigger.setAttribute('aria-label', trigger.dataset.tooltip + ' ' + (index + 1));
             actions.id = 'queue-options-' + index;
             actions.className = 'popup queue-options';
             actions.popover = 'auto';
@@ -356,7 +356,7 @@ function addQueueIcon(actions, label, action, iconName, tooltip = label) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'quiet queue-icon-action';
-    button.title = tooltip;
+    button.dataset.tooltip = tooltip;
     button.setAttribute('aria-label', label);
     button.append(icon(iconName), label);
     button.addEventListener('click', action);

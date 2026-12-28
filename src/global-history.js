@@ -14,7 +14,9 @@ function indexConversations(entries) {
     return entries.filter(([, entry]) => entry.records.length && !entry.storedThreadId)
         .map(([id, entry]) => ({
             id, title: entry.title, provider: entry.provider, updatedAt: entry.updatedAt || 0,
-            archived: !!entry.archived,
+            archived: !!entry.archived, originProvider: entry.originProvider,
+            preview: (entry.records.findLast(record => typeof record.text === 'string' && record.text &&
+                (record.role === 'user' || record.role === 'assistant'))?.text ?? entry.preview)?.slice(0, 1000),
             text: searchText([entry.preview, ...entry.records.filter(record =>
                 record.role === 'user' || record.role === 'assistant').map(record => record.text)].join('\n')),
         }));
@@ -66,7 +68,7 @@ function searchWorkspaceIndexes(indexes, query, limit = 100) {
         return terms.every(term => label.includes(term) || entry.text.includes(term));
     }).map(entry => ({
         id: entry.id, title: entry.title, provider: entry.provider, updatedAt: entry.updatedAt,
-        archived: entry.archived, workspace,
+        archived: entry.archived, originProvider: entry.originProvider, preview: entry.preview, workspace,
     }))).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
 }
 

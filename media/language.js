@@ -1,7 +1,12 @@
 // Spanish source strings, English and Simplified Chinese translations.
 const translations = {
-    "Chats del proyecto": ["Project chats", "项目聊天"],
-    "Chats globales": ["Global chats", "全局聊天"],
+    "Cambiar de proveedor": ["Switch provider", "切换服务提供商"],
+    "Creado con ": ["Created with ", "创建时使用 "],
+    "Configura la cuenta del proveedor elegido antes de cambiar.": ["Set up the selected provider account before switching.", "切换前请先配置所选服务提供商的账户。"],
+    "Conversaciones relacionadas con el proyecto": ["Project conversations", "项目相关对话"],
+    "Conversaciones globales": ["Global conversations", "全局对话"],
+    "Ver todos los chats": ["View all chats", "查看所有聊天"],
+    "Ver menos chats": ["View fewer chats", "收起聊天"],
     "Cargando historial global…": ["Loading global history…", "正在加载全局聊天记录…"],
     "No se pudo cargar el historial global.": ["Could not load global history.", "无法加载全局聊天记录。"],
     "No hay chats guardados en otros espacios de trabajo.": ["No saved chats in other workspaces.", "其他工作区没有已保存的聊天。"],
@@ -659,7 +664,7 @@ if (typeof module !== 'undefined') {
             templateLabels.push(() => { node.data = uiText(source); });
         }
     }
-    for (const attribute of ['title', 'aria-label', 'placeholder', 'alt']) {
+    for (const attribute of ['data-tooltip', 'aria-label', 'placeholder', 'alt']) {
         for (const element of document.body.querySelectorAll('[' + attribute + ']')) {
             const source = element.getAttribute(attribute);
             if (Object.hasOwn(translations, source.trim())) {

@@ -26,7 +26,7 @@ test('Markdown preserves readable formula source and renders prose structure', (
     assert.deepEqual(body.children.map(child => child.tag), ['h1', 'p', 'hr', 'blockquote', 'div', 'div']);
     assert.equal(body.children[1].children.find(child => child.tag === 'em').textContent, 'Italic');
     assert.equal(body.children[4].textContent, 'x\u00b2');
-    assert.equal(body.children[4].title, 'x^2');
+    assert.equal(body.children[4].dataset.tooltip, 'x^2');
     assert.equal(body.children[5].children[0].tag, 'table');
     render(body, 'Inline $a^2 + b^2 = c^2$\n\n$$\\text{Cuota libre} = 100\\%$$');
     assert.equal(body.children[0].textContent, 'Inline a\u00b2 + b\u00b2 = c\u00b2');

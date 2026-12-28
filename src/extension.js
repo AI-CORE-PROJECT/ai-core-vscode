@@ -301,7 +301,7 @@ function activate(context) {
             }));
     }
     async function openIndexedConversation(result) {
-        const request = { id: result.id, provider: result.provider, expires: Date.now() + 120000 };
+        const request = { id: result.id, provider: result.provider, showActions: result.showActions === true, expires: Date.now() + 120000 };
         if (result.workspace.uri === indexedWorkspace?.uri) {
             pendingHistoryOpen = request;
             await vscode.commands.executeCommand('ai-core.chat.focus');
@@ -667,7 +667,7 @@ function activate(context) {
 
                 revealHistoryConversation = async () => {
                     if (!pendingHistoryOpen || !historyReady || disposed) return;
-                    const { id, provider, expires } = pendingHistoryOpen;
+                    const { id, provider, expires, showActions } = pendingHistoryOpen;
                     pendingHistoryOpen = undefined;
                     if (expires <= Date.now()) return;
                     const stored = context.workspaceState.get('chatHistorySnapshot')?.entries ??
@@ -685,7 +685,7 @@ function activate(context) {
                         selected = provider;
                         await refresh();
                     }
-                    publish({ type: 'global-history-open', id });
+                    publish({ type: 'global-history-open', id, showActions });
                 };
 
                 const unreadTurns = new Map();
@@ -752,17 +752,27 @@ function activate(context) {
                                 text: uiText('No se pudo guardar el modelo y el esfuerzo para la próxima sesión.') });
                         }
                     } else if (message?.type === 'choose-agent' && !activeTurn && !preparing) {
-                        const choices = Object.entries(providers).filter(([id]) => id !== selected)
+                        const choices = Object.entries(providers).filter(([id]) => id !== (message.switchProvider === true ? message.from : selected))
                             .map(([id, agent]) => ({ label: agent.name, id }));
-                        const choice = await vscode.window.showQuickPick(choices, { title: uiText('Continuar con otro agente') });
-                        if (choice) publish({ type: 'agent-chosen', provider: choice.id, source: message.source });
+                        const choice = await vscode.window.showQuickPick(choices, { title: uiText(message.switchProvider === true ? 'Cambiar de proveedor' : 'Continuar con otro agente') });
+                        if (!choice) return;
+                        if (message.switchProvider === true) {
+                            await refresh(choice.id, true);
+                            if (disposed || activeTurn || preparing) return;
+                            if (!ready(choice.id)) {
+                                void notifyProject(uiText('Configura la cuenta del proveedor elegido antes de cambiar.'));
+                                return;
+                            }
+                        }
+                        publish({ type: 'agent-chosen', provider: choice.id, source: message.source,
+                            switchProvider: message.switchProvider === true });
                     } else if (message?.type === 'open-worktree' && vscode.workspace.isTrusted) {
                         const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(workspaceDirectory()));
                         if (!folder || folder.uri.scheme !== 'file') {
                             void notifyProject(uiText('Abre una carpeta local con un repositorio Git.'));
                             return;
                         }
-                        const provider = selected;
+                        const provider = Object.hasOwn(providers, message.provider) ? message.provider : selected;
                         let directory;
                         try {
                             directory = await createWorktree(folder.uri.fsPath, async (branch, target, commit) => {
@@ -1038,6 +1048,7 @@ function activate(context) {
                             publish({ type: 'global-history-list', revision,
                                 entries: searchWorkspaceIndexes(indexes, query).map(entry => ({
                                     ...entry, providerName: providers[entry.provider]?.name,
+                                    originProviderName: providers[entry.originProvider]?.name,
                                 })) });
                         } catch {
                             publish({ type: 'global-history-list', revision,
@@ -1052,7 +1063,7 @@ function activate(context) {
                                 void vscode.window.showWarningMessage(uiText('La conversación guardada ya no está disponible.'));
                                 return;
                             }
-                            await openIndexedConversation({ ...entry, workspace: index.workspace });
+                            await openIndexedConversation({ ...entry, workspace: index.workspace, showActions: message.showActions === true });
                         } catch {
                             void vscode.window.showErrorMessage(uiText('No se pudo abrir la conversación guardada.'));
                         }
@@ -1345,6 +1356,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
         <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></symbol>
         <symbol id="icon-spinner" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9"/></symbol>
+        <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
         <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
         <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></symbol>
         <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.5 7M3 5v5h5m4-3v5l3 2"/></symbol>
@@ -1364,8 +1376,8 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <span class="quota-alert-icon" tabindex="0" role="img" aria-label="Cuota" aria-describedby="quota-tooltip">${icon("usage")}<span id="quota-badge-count" aria-hidden="true"></span></span>
                 <div id="quota-tooltip" role="tooltip"></div>
             </div>
-            <button id="new" class="quiet" type="button" aria-label="Nueva conversaci&#243;n" title="Nueva conversaci&#243;n">${icon("compose")}</button>
-            <button id="setup" class="quiet" type="button" aria-label="Ajustes" title="Ajustes" aria-expanded="false" aria-controls="settings">${icon("settings")}</button>
+            <button id="new" class="quiet" type="button" aria-label="Nueva conversaci&#243;n" data-tooltip="Nueva conversaci&#243;n">${icon("compose")}</button>
+            <button id="setup" class="quiet" type="button" aria-label="Ajustes" data-tooltip="Ajustes" aria-expanded="false" aria-controls="settings">${icon("settings")}</button>
         </div>
     </header>
     <dialog id="settings" class="sidebar-dialog" aria-labelledby="setup-title">
@@ -1396,7 +1408,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     <div class="profile-heading">
                         <h2 id="profile-provider"></h2>
                         <span id="profile-active" hidden>${icon("check")}Activo en el chat</span>
-                        <button id="refresh" class="quiet" type="button" aria-label="Actualizar cuenta" title="Actualizar cuenta">${icon("refresh")}</button>
+                        <button id="refresh" class="quiet" type="button" aria-label="Actualizar cuenta" data-tooltip="Actualizar cuenta">${icon("refresh")}</button>
                     </div>
                     <div id="profile-account"></div>
                     <div class="profile-badges">
@@ -1487,7 +1499,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
     <dialog id="image-zoom" class="sidebar-dialog" aria-labelledby="image-zoom-title">
         <div class="sidebar-dialog-header">
             <h1 id="image-zoom-title">Vista ampliada</h1>
-            <button id="image-zoom-close" class="quiet" type="button" aria-label="Cerrar imagen ampliada" title="Cerrar" autofocus>${icon("close")}</button>
+            <button id="image-zoom-close" class="quiet" type="button" aria-label="Cerrar imagen ampliada" data-tooltip="Cerrar" autofocus>${icon("close")}</button>
         </div>
         <div class="sidebar-dialog-body image-zoom-body">
             <img id="image-zoom-preview" alt="">
@@ -1499,7 +1511,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <div class="history-search-field">
                     ${icon("search")}
                     <input id="history-search" type="search" placeholder="Buscar conversaciones" aria-label="Buscar conversaciones">
-                    <button id="clear-history-search" class="quiet" type="button" aria-label="Limpiar b&#250;squeda" title="Limpiar b&#250;squeda (Esc)" hidden>${icon("close")}</button>
+                    <button id="clear-history-search" class="quiet" type="button" aria-label="Limpiar b&#250;squeda" data-tooltip="Limpiar b&#250;squeda (Esc)" hidden>${icon("close")}</button>
                 </div>
                 <div class="history-filters">
                     <button id="show-archived" class="quiet" type="button" aria-pressed="false">${icon("archive")}<span>Mostrar archivadas</span></button>
@@ -1507,11 +1519,11 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <div id="history-scroll">
                     <section class="history-section" aria-labelledby="project-history-title">
                         <div class="history-section-header">
-                            <h2 id="project-history-title">Chats del proyecto</h2>
+                            <h2 id="project-history-title">${icon("folder")}<span>Conversaciones relacionadas con el proyecto</span></h2>
                             <span id="history-count"></span>
                         </div>
                         <div id="history-stop-slot">
-                            <button id="stop-background" class="quiet history-stop" type="button" aria-label="Detener respuesta en curso" title="Detener respuesta en curso" hidden>${icon("stop")}<span>Detener</span></button>
+                            <button id="stop-background" class="quiet history-stop" type="button" aria-label="Detener respuesta en curso" data-tooltip="Detener respuesta en curso" hidden>${icon("stop")}<span>Detener</span></button>
                         </div>
                         <p id="provider-history-status" role="status" hidden></p>
                         <p id="history-loading" role="status">Cargando historial&#8230;</p>
@@ -1527,27 +1539,34 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                             <div id="unsent-drafts"></div>
                         </section>
                         <div id="history"></div>
+                        <button class="quiet history-expand" type="button" aria-controls="history" aria-expanded="false" hidden>
+                            ${icon("chevron")}<span>Ver todos los chats</span>
+                        </button>
                     </section>
                     <section class="history-section" aria-labelledby="global-history-title">
                         <div class="history-section-header">
-                            <h2 id="global-history-title">Chats globales</h2>
-                            <button id="global-history-search" class="quiet" type="button" aria-label="Buscar en todos los espacios" title="Buscar en todos los espacios">${icon("search")}</button>
+                            <h2 id="global-history-title">${icon("globe")}<span>Conversaciones globales</span></h2>
+                            <button id="global-history-search" class="quiet" type="button" aria-label="Buscar en todos los espacios" data-tooltip="Buscar en todos los espacios">${icon("search")}</button>
                         </div>
                         <p id="global-history-status" class="history-section-status" role="status">Cargando historial global…</p>
                         <div id="global-history"></div>
+                        <button class="quiet history-expand" type="button" aria-controls="global-history" aria-expanded="false" hidden>
+                            ${icon("chevron")}<span>Ver todos los chats</span>
+                        </button>
                     </section>
                 </div>
             </nav>
             <p id="history-save-error" class="chat-status" role="status"></p>
             <button id="retry-history-save" class="quiet" type="button" hidden>Reintentar guardado</button>
             <div id="conversation-bar" hidden>
-                <button id="back" class="quiet" type="button" aria-label="Volver al historial" title="Volver al historial">${icon("back")}</button>
+                <button id="back" class="quiet" type="button" aria-label="Volver al historial" data-tooltip="Volver al historial">${icon("back")}</button>
                 ${icon("conversation")}
                 <h1 id="conversation-title"></h1>
                 <details id="chat-actions">
-                    <summary class="quiet" aria-label="Acciones de la conversaci&#243;n" title="Acciones de la conversación">${icon("ellipsis")}</summary>
+                    <summary class="quiet" aria-label="Acciones de la conversaci&#243;n" data-tooltip="Acciones de la conversación">${icon("ellipsis")}</summary>
                     <div class="popup chat-actions">
                         <button class="quiet" id="find-chat" type="button">${icon("search")} Buscar en este chat</button>
+                        <button class="quiet" id="switch-chat-provider" type="button">Cambiar de proveedor</button>
                         <button class="quiet" id="handoff-chat" type="button">Continuar con otro agente</button>
                         <button class="quiet" id="worktree-chat" type="button">Abrir en un worktree</button>
                         <button class="quiet" id="rename-chat" type="button">Renombrar</button>
@@ -1565,14 +1584,14 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             <div id="chat-find" role="search" aria-label="Buscar en este chat" hidden>
                 <input id="chat-find-input" type="search" aria-label="Buscar en este chat" placeholder="Buscar en este chat">
                 <span id="chat-find-count" role="status"></span>
-                <button id="chat-find-prev" class="quiet" type="button" aria-label="Resultado anterior" title="Anterior (Mayús + Enter)">${icon("chevron")}</button>
-                <button id="chat-find-next" class="quiet" type="button" aria-label="Resultado siguiente" title="Siguiente (Enter)">${icon("chevron")}</button>
-                <button id="chat-find-close" class="quiet" type="button" aria-label="Cerrar búsqueda" title="Cerrar (Esc)">${icon("close")}</button>
+                <button id="chat-find-prev" class="quiet" type="button" aria-label="Resultado anterior" data-tooltip="Anterior (Mayús + Enter)">${icon("chevron")}</button>
+                <button id="chat-find-next" class="quiet" type="button" aria-label="Resultado siguiente" data-tooltip="Siguiente (Enter)">${icon("chevron")}</button>
+                <button id="chat-find-close" class="quiet" type="button" aria-label="Cerrar búsqueda" data-tooltip="Cerrar (Esc)">${icon("close")}</button>
             </div>
             <div id="transcript" aria-label="Conversación"></div>
             <div class="scroll-end-anchor">
                 <button id="last-result" type="button" class="quiet" hidden>Último cierre</button>
-                <button id="scroll-end" type="button" class="quiet" title="Ir al último mensaje"
+                <button id="scroll-end" type="button" class="quiet" data-tooltip="Ir al último mensaje"
                     aria-label="Ir al último mensaje" aria-controls="transcript" hidden>${icon("send")}</button>
             </div>
             <div id="welcome" aria-hidden="true" hidden><img src="${logo}" alt=""></div>
@@ -1608,11 +1627,11 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     </div>
                     <div class="popup" id="command-menu" popover="manual" role="listbox" aria-label="Herramientas" data-logo="${logo}"></div>
                     <div class="composer-controls">
-                        <button id="attach" class="quiet" type="button" aria-label="Adjuntar contexto" title="Abrir las opciones para adjuntar contexto" popovertarget="attach-menu">${icon("plus")}</button>
+                        <button id="attach" class="quiet" type="button" aria-label="Adjuntar contexto" data-tooltip="Abrir las opciones para adjuntar contexto" popovertarget="attach-menu">${icon("plus")}</button>
                         <div id="attach-menu" class="popup" popover>
-                            <button id="attach-files" class="quiet popup-row" type="button" title="Seleccionar archivos para adjuntarlos al mensaje">${icon("plus")}<span>Adjuntar archivos</span></button>
-                            <button id="open-tab-context" class="quiet popup-row" type="button" title="Adjuntar el contenido de un archivo abierto en VS Code">${icon("file-link")}<span>Adjuntar archivo abierto</span></button>
-                            <button id="editor-selection" class="quiet popup-row" type="button" title="Adjuntar el texto seleccionado en el editor">${icon("edit")}<span>Adjuntar selecci&#243;n</span></button>
+                            <button id="attach-files" class="quiet popup-row" type="button" data-tooltip="Seleccionar archivos para adjuntarlos al mensaje">${icon("plus")}<span>Adjuntar archivos</span></button>
+                            <button id="open-tab-context" class="quiet popup-row" type="button" data-tooltip="Adjuntar el contenido de un archivo abierto en VS Code">${icon("file-link")}<span>Adjuntar archivo abierto</span></button>
+                            <button id="editor-selection" class="quiet popup-row" type="button" data-tooltip="Adjuntar el texto seleccionado en el editor">${icon("edit")}<span>Adjuntar selecci&#243;n</span></button>
                         </div>
                         <input id="files" type="file" multiple hidden>
                         <div id="composer-permissions"></div>
@@ -1628,7 +1647,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                                 <button id="compact-context" type="button" class="quiet">Compactar contexto</button>
                                 <button id="branch-context" type="button" class="quiet">Nuevo chat con resumen</button>
                             </div>
-                            <button id="model-picker" class="quiet" type="button" popovertarget="model-menu" title="Cambiar el modelo y el esfuerzo de razonamiento">
+                            <button id="model-picker" class="quiet" type="button" popovertarget="model-menu" data-tooltip="Cambiar el modelo y el esfuerzo de razonamiento">
                                 <span id="model-picker-name">Modelo</span>
                                 <span id="model-picker-effort" hidden></span>
                             </button>
@@ -1641,10 +1660,10 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                             </div>
                         </div>
                         <div class="composer-actions">
-                            <button id="enqueue" class="quiet composer-secondary" type="button" aria-label="Encolar" title="Enviar este mensaje cuando le toque en la cola" hidden>${icon("clock")}</button>
-                            <button id="steer" class="quiet composer-secondary" type="button" aria-label="Redirigir" title="Detener el turno activo y enviar este mensaje al terminar" hidden>${icon("send")}</button>
-                            <button id="send" class="send" type="submit" aria-label="Enviar" title="Enviar el mensaje" disabled>${icon("send")}</button>
-                            <button id="stop" class="send" type="button" aria-label="Detener turno" title="Detener la respuesta en curso" hidden>${icon("stop")}</button>
+                            <button id="enqueue" class="quiet composer-secondary" type="button" aria-label="Encolar" data-tooltip="Enviar este mensaje cuando le toque en la cola" hidden>${icon("clock")}</button>
+                            <button id="steer" class="quiet composer-secondary" type="button" aria-label="Redirigir" data-tooltip="Detener el turno activo y enviar este mensaje al terminar" hidden>${icon("send")}</button>
+                            <button id="send" class="send" type="submit" aria-label="Enviar" data-tooltip="Enviar el mensaje" disabled>${icon("send")}</button>
+                            <button id="stop" class="send" type="button" aria-label="Detener turno" data-tooltip="Detener la respuesta en curso" hidden>${icon("stop")}</button>
                         </div>
                     </div>
                 </form>
@@ -1653,7 +1672,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <p id="chat-status" class="chat-status" role="status"></p>
         <div id="standalone-permissions">
             <div id="permissions-control" hidden>
-                <button id="permissions" class="quiet" type="button" popovertarget="permissions-panel" title="Consultar o cambiar el modo de aprobaci&#243;n">${icon("shield")}<span id="permissions-label">Permisos</span>${icon("chevron")}</button>
+                <button id="permissions" class="quiet" type="button" popovertarget="permissions-panel" data-tooltip="Consultar o cambiar el modo de aprobaci&#243;n">${icon("shield")}<span id="permissions-label">Permisos</span>${icon("chevron")}</button>
                 <div id="permissions-panel" class="popup" role="group" aria-labelledby="permissions-title" popover>
                     <div class="permissions-heading">
                         <span id="permissions-title"></span>
