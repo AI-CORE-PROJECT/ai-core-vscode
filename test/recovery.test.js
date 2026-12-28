@@ -144,8 +144,11 @@ test('the turn Git inventory excludes untracked and ignored files', async t => {
     await writeFile(join(repo, 'sample.tmp'), 'untracked');
     await writeFile(join(repo, 'sample.vsix'), 'ignored');
     git('add', 'sample file.txt');
-    const { gitTrackedFiles } = require('../src/worktree');
+    git('add', '-f', 'sample.vsix');
+    const { gitIgnoredFiles, gitTrackedFiles } = require('../src/worktree');
     assert.deepEqual(await gitTrackedFiles(repo), [join(repo, 'sample file.txt')]);
+    assert.deepEqual(await gitIgnoredFiles(repo, ['sample.vsix', 'removed.vsix', 'sample.tmp'].map(path => join(repo, path))),
+        ['sample.vsix', 'removed.vsix'].map(path => join(repo, path)));
 });
 
 test('local history round-trips older records, new photos, and shared photos without counting image bytes as text', () => {

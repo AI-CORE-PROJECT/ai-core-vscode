@@ -4,6 +4,13 @@ const providerBlocks = new Map();
 const contextBlocks = new Set();
 const outputBlocks = new Set();
 
+function sendingLimit() {
+    const block = providerBlocks.get(activeProvider);
+    if (block?.kind === 'quota') return uiText('Cuota agotada');
+    if (block?.resetsAt * 1000 > Date.now()) return uiText('Límite temporal');
+    return '';
+}
+
 function noticeNode(tag, text, className) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -265,12 +272,14 @@ function syncLimits(data) {
         const deadline = quotaDeadline(data.windows, now);
         if (summary.available === false) {
             providerBlocks.set(data.provider, { kind: 'quota', resetsAt: deadline ?? previous?.resetsAt, measured: true });
-        } else if (summary.available === true && (previous?.measured || previous?.resetsAt * 1000 <= now || previous?.refreshRequested && previous.kind === 'quota')) {
+        } else if (summary.available === true && (previous?.measured || previous?.resetsAt * 1000 <= now ||
+            previous?.kind === 'quota' && (previous.refreshRequested || summary.route === 'extra'))) {
             providerBlocks.delete(data.provider);
         } else if (previous?.kind === 'quota' && deadline && !previous.resetsAt) previous.resetsAt = deadline;
     }
     if (data.provider === activeProvider) {
         showLimit();
+        updateControls();
         if (previous?.refreshRequested && data.status !== 'ready') {
             previous.refreshRequested = false;
             const description = get('limit-card').querySelector('.notice-description');
@@ -287,7 +296,7 @@ function recordLimit(data, id) {
         if (limit.kind === 'quota') limit.resetsAt ??= quotaDeadline(accountQuotas.get(activeProvider)?.windows ?? [], Date.now());
         providerBlocks.set(activeProvider, limit);
     } else if (!data.error && !data.interrupted) {
-        providerBlocks.delete(activeProvider);
+        if (providerBlocks.get(activeProvider)?.kind !== 'quota') providerBlocks.delete(activeProvider);
         contextBlocks.delete(id);
     }
 }
@@ -295,17 +304,17 @@ function showLimit() {
     const card = get('limit-card');
     const block = providerBlocks.get(activeProvider);
     const kind = block?.kind ?? (contextBlocks.has(conversation) ? 'context' : outputBlocks.has(conversation) ? 'output' : '');
-    card.hidden = !conversation || !kind || !get('interaction-card').hidden;
+    card.hidden = !conversation || !kind || (kind !== 'quota' && !get('interaction-card').hidden);
     if (card.hidden) { card.replaceChildren(); delete card.dataset.key; return; }
     const now = Date.now();
     const key = [activeProvider, kind, block?.resetsAt, conversation, interfaceLanguage].join('/');
     if (card.dataset.key !== key) {
         card.dataset.key = key;
-        const heading = noticeNode('div', null, 'notice-heading');
         const title = { context: uiText('Contexto lleno'), output: uiText('Respuesta incompleta'), quota: uiText('Cuota agotada'), rate: uiText('Límite temporal') }[kind];
-        heading.append(icon(kind === 'context' ? 'file-link' : 'usage'), noticeNode('strong', title + ' · ' + activeName));
+        const copy = noticeNode('div', null, 'notice-copy');
+        copy.append(noticeNode('strong', title + ' · ' + activeName), noticeNode('div', null, 'notice-description'));
         const actions = noticeNode('div', null, 'notice-actions');
-        card.replaceChildren(heading, noticeNode('div', null, 'notice-description'), actions);
+        card.replaceChildren(icon('lucide-triangle-alert'), copy, actions);
         if (kind === 'output') {
             noticeButton(actions, uiText('Preparar continuación'), () => {
                 if (!input.value.trim()) {
@@ -316,13 +325,13 @@ function showLimit() {
             });
         } else if (kind === 'context') {
             if (currentEntry()) noticeButton(actions, uiText('Revisar resumen'), () => get('context-picker').click());
-            noticeButton(actions, uiText('Nuevo chat'), newConversation);
+            noticeButton(actions, uiText('Nuevo chat'), newConversation, true);
         } else {
             noticeButton(actions, uiText('Cambiar proveedor'), () => {
                 setup.click();
                 switchSettingsTab(settingsTabs[0]);
                 provider.focus();
-            });
+            }, true);
             if (kind === 'quota') noticeButton(actions, uiText('Créditos y uso'), () =>
                 vscode.postMessage({ type: 'open-account-page', provider: activeProvider, page: 'credits' }));
             noticeButton(actions, uiText('Actualizar'), () => {
@@ -337,7 +346,8 @@ function showLimit() {
     if (kind === 'output') description.textContent = uiText('Se alcanzó el límite de generación. La respuesta parcial se ha conservado.');
     else if (kind === 'context') description.textContent = uiText('La conversación supera el límite de tokens. Reduce el contexto antes de continuar.');
     else if (Number.isFinite(reset) && reset * 1000 <= now) {
-        description.textContent = uiText('Ya pasó la hora indicada. Actualiza la cuota o vuelve a intentarlo.');
+        description.textContent = kind === 'quota' ? uiText('Ya pasó la hora indicada. Actualiza la cuota para comprobar si se ha repuesto.') :
+            uiText('Ya pasó la hora indicada. Puedes volver a intentarlo.');
     } else if (Number.isFinite(reset)) {
         const when = new Intl.DateTimeFormat(document.documentElement.lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         description.textContent = uiText('Reposición prevista el ') + when.format(new Date(reset * 1000)) +
@@ -374,5 +384,7 @@ function initNotices() {
         showInteraction();
         showLimit();
     });
-    setInterval(() => { if (!get('limit-card').hidden) showLimit(); }, 60000);
+    setInterval(() => {
+        if (!get('limit-card').hidden) { showLimit(); updateControls(); }
+    }, 60000);
 }

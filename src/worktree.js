@@ -1,7 +1,7 @@
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { randomUUID } = require('node:crypto');
-const { basename, dirname, join, relative, resolve } = require('node:path');
+const { basename, dirname, isAbsolute, join, relative, resolve, sep } = require('node:path');
 const { realpath } = require('node:fs/promises');
 
 const run = promisify(execFile);
@@ -26,7 +26,25 @@ async function gitTrackedFiles(cwd) {
     const { stdout } = await run('git', ['ls-files', '--cached', '-z'], {
         cwd, windowsHide: true, timeout: 5000, maxBuffer: 32 * 1024 * 1024,
     });
+    const files = stdout.split('\0').filter(Boolean).map(path => resolve(cwd, path));
+    const ignored = new Set(await gitIgnoredFiles(cwd, files));
+    return files.filter(path => !ignored.has(path));
+}
+
+async function gitIgnoredFiles(cwd, files) {
+    const paths = [...new Set(files.map(path => relative(cwd, path)))].filter(path =>
+        path && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path));
+    if (!paths.length) return [];
+    const result = run('git', ['check-ignore', '--no-index', '-z', '--stdin'], {
+        cwd, windowsHide: true, timeout: 5000, maxBuffer: 32 * 1024 * 1024,
+    });
+    result.child.stdin.on('error', () => {});
+    result.child.stdin.end(paths.map(path => path.split(sep).join('/')).join('\0') + '\0');
+    const { stdout } = await result.catch(error => {
+        if (error.code === 1) return { stdout: '' };
+        throw error;
+    });
     return stdout.split('\0').filter(Boolean).map(path => resolve(cwd, path));
 }
 
-module.exports = { createWorktree, gitTrackedFiles };
+module.exports = { createWorktree, gitIgnoredFiles, gitTrackedFiles };

@@ -174,7 +174,7 @@ Agents should continue routine reads, isolated checks and small decisions covere
 
 Structured Codex questions and Claude Code **AskUserQuestion** requests appear one at a time. Select an option or enter a custom answer when offered. Use **Atrás** to review previous answers and **Responder** to submit. **Cancelar** dismisses the request without approving it. Questions in ordinary prose still use the chat composer. Copilot displays permission requests exposed through ACP.
 
-A red notice above the composer distinguishes exhausted quota, temporary rate limits, a full context window and truncated output. It displays the provider's reported reset in local time when available. **Actualizar** checks the account without sending a prompt. **Créditos y uso** opens the provider's usage page. **Cambiar proveedor** opens account settings. Review queued messages before resuming after a failed turn.
+A compact banner above the composer distinguishes exhausted quota, temporary rate limits, a full context window and truncated output. It displays the provider's reported reset in local time when available. Confirmed quota exhaustion pauses sending, retries and queued messages for that provider. Drafts remain editable. **Actualizar** checks the account without sending a prompt. **Créditos y uso** opens the provider's usage page. **Cambiar proveedor** opens account settings. Review queued messages before resuming after a failed turn.
 
 Each command inspector can copy the invocation separately from the captured
 output. If the output exceeds the capture limit, the disclosure identifies it
@@ -184,7 +184,7 @@ captured tool output.
 
 ## Review modified files
 
-The composer previews up to three files that Git tracked when the current turn began. Use **Mostrar más**
+The composer previews up to three files that Git tracked when the current turn began. Git ignore rules exclude files from the review, including force-added files and matching paths in saved turns. Use **Mostrar más**
 to expand the list or use the header chevron to collapse the whole card. Known
 change types appear beside the filenames. Totals appear when every listed file
 has reliable line counts. **Ver diff parcial** opens the changes detected so far

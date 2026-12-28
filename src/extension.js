@@ -17,7 +17,7 @@ const { loadToolCatalog } = require('./tool-catalog');
 const { catalog } = require('./capabilities');
 const { ClaudeChat, CopilotChat, claudeModes, copilotApprovalFlags } = require('./provider-chat');
 const { Checkpoints, identity } = require('./checkpoints');
-const { createWorktree, gitTrackedFiles } = require('./worktree');
+const { createWorktree, gitIgnoredFiles, gitTrackedFiles } = require('./worktree');
 const { registerTurnReview } = require('./turn-review');
 
 const { isChatImage, packHistory, unpackHistory, recoveryWithinLimit } = require('./chat-history');
@@ -1091,12 +1091,22 @@ function activate(context) {
                                 throw new Error('Invalid local history');
                             }
                             const entries = unpackHistory(structuredClone(snapshot));
+                            const directory = workspaceDirectory();
+                            const directories = new Set([directory, ...(vscode.workspace.workspaceFolders ?? [])
+                                .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath)]);
+                            const records = entries.flatMap(([, entry]) => entry.records ?? []);
+                            const changePath = change => resolve(directory, change.resolvedPath ?? change.path);
+                            const paths = records.flatMap(record => (record.changes ?? [])
+                                .filter(change => typeof change?.path === 'string').map(changePath));
+                            const ignoredLists = await Promise.all([...directories].map(cwd => gitIgnoredFiles(cwd, paths).catch(() => [])));
+                            const ignored = new Set(ignoredLists.flat().map(path => changeKey(directory, path)));
                             const restored = await checkpoints.restoredFiles(vscode);
-                            for (const [, entry] of entries) {
-                                for (const record of entry.records ?? []) {
-                                    for (const change of record.changes ?? []) {
-                                        if (!checkpoints.pairs.has(change.checkpoint?.id)) delete change.checkpoint;
-                                    }
+                            for (const record of records) {
+                                if (!Array.isArray(record.changes)) continue;
+                                record.changes = record.changes.filter(change => typeof change?.path === 'string' &&
+                                    !ignored.has(changeKey(directory, changePath(change))));
+                                for (const change of record.changes) {
+                                    if (!checkpoints.pairs.has(change.checkpoint?.id)) delete change.checkpoint;
                                 }
                             }
                             publish({ type: 'history-load', entries, restored: [...restored], persistent: snapshot.persistent, indexError,
@@ -1629,7 +1639,11 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             </div>
             <div id="welcome" aria-hidden="true" hidden><img src="${logo}" alt=""></div>
             <div id="compose-area" class="compose-area" hidden>
-                <p id="chat-error" role="status" hidden></p>
+                <div id="chat-error" class="composer-notice" hidden>
+                    ${icon("lucide-triangle-alert")}
+                    <div class="notice-copy" role="status"><strong id="chat-error-title">Aviso</strong><div id="chat-error-text" class="notice-description"></div></div>
+                    <button id="chat-error-close" class="quiet notice-close" type="button" aria-label="Cerrar aviso" data-tooltip="Cerrar aviso">${icon("close")}</button>
+                </div>
                 <button id="retry" class="secondary" type="button" hidden>${icon("refresh")}<span>Reintentar turno</span></button>
                 <section id="composer-file-review" class="composer-file-review" aria-label="Archivos modificados" hidden>
                     <div class="composer-file-header">
@@ -1649,7 +1663,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     </div>
                     <div id="composer-file-feedback" class="composer-file-feedback" role="status" tabindex="-1" hidden></div>
                 </section>
-                <div id="limit-card" role="alert" hidden></div>
+                <div id="limit-card" class="composer-notice" role="alert" hidden></div>
                 <div id="interaction-card" role="region" aria-live="polite" aria-label="Solicitud del agente" hidden></div>
                 <form id="composer">
                     <div id="follow-ups" aria-label="Mensajes en cola" hidden></div>

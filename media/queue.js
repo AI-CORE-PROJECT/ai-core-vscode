@@ -368,6 +368,11 @@ function dispatchFollowUp(id, confirmed = false) {
     const queue = followUps.get(id);
     const next = queue?.items[0];
     if (!next || queue.items.some(item => item.editing) || queue.paused || busy || submitting) return;
+    const limit = sendingLimit();
+    if (limit) {
+        queue.paused = uiText('Cola pausada') + ' · ' + limit;
+        return;
+    }
     if (next.missingAttachments) {
         queue.paused = 'Faltan adjuntos. Copia el texto, cancela este mensaje y vuelve a adjuntar los archivos.';
         return;

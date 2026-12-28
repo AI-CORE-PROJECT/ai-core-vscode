@@ -571,7 +571,7 @@ section.history-section {
     padding: 6px 5px 8px;
     min-width: 0;
 }
-#interaction-card, #limit-card, #pending-interaction {
+#interaction-card, #pending-interaction {
     margin: 0 2px 6px;
     padding: 9px 10px;
     border-radius: 8px;
@@ -582,12 +582,30 @@ section.history-section {
     overflow-wrap: anywhere;
 }
 #pending-interaction { color: var(--vscode-textLink-foreground); }
-#limit-card {
+.composer-notice {
     --alert-color: var(--vscode-errorForeground, var(--vscode-editorError-foreground, #d33));
-    border-color: var(--alert-color);
-    background: color-mix(in srgb, var(--alert-color) 9%, var(--surface-panel));
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 9px;
+    margin: 0 2px 6px;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--alert-color) 38%, var(--border-subtle));
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--alert-color) 7%, var(--surface-panel));
+    color: var(--text-primary);
+    line-height: 1.4;
 }
-#limit-card .notice-heading { color: var(--alert-color); }
+.composer-notice[hidden] { display: none; }
+.composer-notice > .ui-icon { flex: none; color: var(--alert-color); }
+.composer-notice .notice-copy { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.composer-notice .notice-description { margin: 0; color: var(--text-secondary); }
+.composer-notice .notice-actions { margin: 0 0 0 auto; gap: 6px; }
+.composer-notice .notice-actions .quiet {
+    background: var(--surface-card);
+    border: 1px solid var(--border-subtle);
+}
+.composer-notice .notice-close { display: grid; place-items: center; padding: 4px; }
 .notice-heading, .notice-actions, .notice-choice {
     display: flex;
     align-items: center;
@@ -635,7 +653,6 @@ section.history-section {
 .notice-actions button { padding: 4px 6px; font-size: .93em; min-height: 26px; }
 .notice-actions button:enabled:hover { background: var(--vscode-toolbar-hoverBackground, var(--surface-muted)); }
 .notice-actions .notice-primary:enabled:hover { background: var(--vscode-button-hoverBackground); }
-#chat-error { margin: 0 4px 6px; color: var(--vscode-errorForeground); }
 #retry {
     display: inline-flex;
     align-items: center;

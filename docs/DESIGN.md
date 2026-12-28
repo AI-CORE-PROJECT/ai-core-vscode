@@ -44,6 +44,10 @@ Completed turns show a compact metrics chip beside their status. The latest-resu
 
 ## Visible text and separators
 
+Composer alerts use a tinted border, a warning icon and a compact text column.
+Actions sit beside the text and wrap below it in narrow sidebars. The quota
+alert stays visible while sending is blocked.
+
 Use the shared Webview tooltip for control hints, including dynamic commands. Set `data-tooltip` for pointer hover and keyboard focus. Keep accessible labels on icon buttons.
 
 All user-facing UI text must render with correct UTF-8 accents, punctuation and

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.6.6
+
+- Exclude ignored paths from current and saved turn file reviews, including files added to Git by force.
+- Show compact chat alerts and pause sending, retries and queued messages when provider quota is exhausted.
+
 ## 0.6.5
 
 - Limit turn file reviews to files tracked by Git at the start of the turn.

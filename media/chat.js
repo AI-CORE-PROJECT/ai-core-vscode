@@ -1143,15 +1143,16 @@ function updateControls() {
     get('pin-chat').disabled = locked || readingImages || nativeThread;
     get('duplicate-chat').disabled = locked || readingImages;
     get('delete-chat').disabled = locked || readingImages || nativeThread;
-    get('retry').disabled = locked || readingImages || !connected || !!transcriptLoad;
     get('save-history').disabled = historyLoading || !!historyError;
     const imageBlocked = attachments.length > 0 && !modelAllowsImages();
     const activeHere = busy && conversation === turnConversation;
     const queue = followUps.get(conversation);
     const queueFull = queue?.items.length >= maxFollowUps;
+    const limit = sendingLimit();
     const draftBlocked = !conversation || !connected || !!transcriptLoad || submitting || (busy && !activeHere) ||
-        readingImages || imageBlocked || (!input.value.trim() && !attachments.length && !fileContext.length);
-    const draftError = imageBlocked ? uiText('El modelo seleccionado no admite im\u00e1genes') : '';
+        readingImages || !!limit || imageBlocked || (!input.value.trim() && !attachments.length && !fileContext.length);
+    const draftError = limit || (imageBlocked ? uiText('El modelo seleccionado no admite im\u00e1genes') : '');
+    get('retry').disabled = !!limit || locked || readingImages || !connected || !!transcriptLoad;
     const send = get('send');
     const enqueue = get('enqueue');
     const steer = get('steer');
@@ -1183,11 +1184,18 @@ function updateControls() {
 
 let chatErrorSource;
 
-function showError(message = '') {
+function showError(message = '', title = 'Aviso') {
     chatErrorSource = message;
-    chatError.textContent = uiText(message);
+    chatErrorTitle = title;
+    get('chat-error-title').textContent = uiText(title);
+    get('chat-error-text').textContent = uiText(message);
     chatError.hidden = !message;
 }
+let chatErrorTitle = 'Aviso';
+get('chat-error-close').addEventListener('click', () => {
+    showError();
+    input.focus({ preventScroll: true });
+});
 
 function attachFileContext({ name, text, uri }) {
     if (uri && fileContext.some(file => file.uri === uri)) {
@@ -2602,7 +2610,7 @@ function exportJson(id) {
 function showTurnResult() {
     const result = turnResults.get(conversation);
     get('retry').hidden = !result;
-    showError(result?.error || '');
+    showError(result?.error || '', result?.error ? 'Error en el turno' : 'Aviso');
 }
 
 get('retry').addEventListener('click', () => {
@@ -2616,10 +2624,7 @@ get('retry').addEventListener('click', () => {
         showError('Vuelve a adjuntar los archivos antes de reenviar este mensaje.');
         return;
     }
-    if (providerBlocks.get(activeProvider)?.resetsAt * 1000 > Date.now()) {
-        showError('Espera a la hora indicada o actualiza la cuota antes de reintentar.');
-        return;
-    }
+    if (sendingLimit()) return;
     const { index, awaitingStop, ...submission } = result.submission;
     startSubmission(conversation, { ...submission, followUp: uiText('Reintento') });
 });
@@ -2798,7 +2803,7 @@ function startSubmission(id, submission) {
     previousSubmission = submission;
     flushRecovery();
     if (id === conversation) {
-        showError(uiText('Conectando con ') + activeName + '...');
+        showError(uiText('Conectando con ') + activeName + '...', 'Aviso');
         get('retry').hidden = true;
     }
     updateControls();
@@ -2919,7 +2924,7 @@ window.addEventListener('message', ({ data }) => {
                     turnActivity.group.hidden = false;
                 }
             }
-            showError(chatErrorSource);
+            showError(chatErrorSource, chatErrorTitle);
             renderAttachments();
             renderHistory();
             updateHistoryExpansion(get('global-history'), 2);

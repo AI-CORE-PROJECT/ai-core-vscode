@@ -637,6 +637,9 @@ async function chat(provider) {
             { kind: 'short', usedPercent, resetsAt: reset }, { kind: 'extra', available },
         ] });
         recordLimit({}, id);
+        showLimit();
+        updateControls();
+        check(!get('limit-card').hidden && get('send').disabled && get('retry').disabled, 'quota blocks sending and retry');
         quota(100, true);
         check(get('limit-card').hidden, 'extra credits still usable');
         quota(100, false);
