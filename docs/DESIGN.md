@@ -2,7 +2,7 @@
 
 The view title is **AI-CORE CHAT**. Inside the sidebar, the header shows the active provider name.
 
-The header reports the local history setting, in-progress saves and errors. **Buscar en todos los espacios** opens a native VS Code picker from the history list.
+The header reports the local history setting, in-progress saves and errors. The sidebar lists **Chats del proyecto** above **Chats globales**, with a shared search field and archive filter. The global list identifies the source workspace for each chat. **Buscar en todos los espacios** opens a native VS Code picker from the global section.
 
 - The toolbar has controls for new chat and settings. The active provider icon and name in the header open settings. The Copilot mark uses [VS Code Codicons](https://github.com/microsoft/vscode-codicons/blob/main/src/icons/copilot.svg) under its [license](https://github.com/microsoft/vscode-codicons/blob/main/LICENSE). It separates saved preferences from the active account and shows available quota alongside the account actions.
 - The sidebar opens on history, with search, an archive filter, conversation previews and a visible new-conversation action. The empty thread displays the [AI-CORE logo](../media/ai-core.svg). The Activity Bar uses a [thin outline icon](../media/ai-core-activity.svg) colored by the VS Code theme.

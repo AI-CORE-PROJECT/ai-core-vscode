@@ -138,14 +138,19 @@ body.starting #chat-layout { visibility: hidden; }
 .toolbar { flex: none; flex-wrap: nowrap; white-space: nowrap; }
 #history-save-status { color: var(--vscode-descriptionForeground); font-size: 11px; }
 #history-save-status[data-error="true"] { color: var(--vscode-errorForeground); }
-#global-history-search { display: flex; align-items: center; gap: 6px; align-self: flex-start; }
+#global-history-search { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; }
 .quiet { color: inherit; background: transparent; }
 .quiet:hover:where(:not(:disabled)) { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
 main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; margin: 0; gap: 0; }
 .chat-status { margin: 12px; }
 #chat { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
 #recent { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 8px; }
-#history { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+#history-scroll { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.history-section { padding-block-start: 10px; }
+.history-section + .history-section { margin-block-start: 12px; border-block-start: 1px solid var(--border-subtle); }
+.history-section-header h2 { margin: 0; font-size: 1em; }
+.history-section-header { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.history-section-status { margin: 4px 6px; color: var(--text-secondary); }
 .history-item {
     --history-muted: var(--vscode-descriptionForeground, color-mix(in srgb, var(--text-primary) 72%, var(--surface-panel)));
     --history-active: var(--vscode-textLink-foreground, var(--text-primary));
@@ -1664,7 +1669,7 @@ button.activity-copy:has(.ui-icon) {
 .history-search-field > .ui-icon, #clear-history-search { position: absolute; top: 50%; transform: translateY(-50%); }
 .history-search-field > .ui-icon { inset-inline-start: 8px; pointer-events: none; }
 #clear-history-search { inset-inline-end: 3px; }
-.history-filters { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; padding-block: 5px; }
+.history-filters { display: flex; justify-content: flex-end; padding-block: 5px; }
 #history-count { color: var(--text-secondary); font-size: .85em; font-variant-numeric: tabular-nums; }
 #show-archived {
     display: inline-flex;

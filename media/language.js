@@ -1,5 +1,10 @@
 // Spanish source strings, English and Simplified Chinese translations.
 const translations = {
+    "Chats del proyecto": ["Project chats", "项目聊天"],
+    "Chats globales": ["Global chats", "全局聊天"],
+    "Cargando historial global…": ["Loading global history…", "正在加载全局聊天记录…"],
+    "No se pudo cargar el historial global.": ["Could not load global history.", "无法加载全局聊天记录。"],
+    "No hay chats guardados en otros espacios de trabajo.": ["No saved chats in other workspaces.", "其他工作区没有已保存的聊天。"],
     "Buscar en el historial global": ["Search global chat history", "搜索全局聊天记录"],
     "Busca por título, mensaje, espacio de trabajo o proveedor": ["Search by title, message, workspace or provider", "按标题、消息、工作区或提供商搜索"],
     "Buscar en todos los espacios": ["Search all workspaces", "搜索所有工作区"],

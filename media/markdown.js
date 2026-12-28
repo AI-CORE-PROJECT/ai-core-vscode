@@ -235,6 +235,40 @@ function renderReply(body, text, loadPreviews = true) {
     renderBlocks(body, text.split(/\r?\n/), loadPreviews);
 }
 
+const streamingContainers = new Set(['p', 'blockquote', 'ul', 'ol', 'li', 'pre', 'code',
+    'div', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
+
+function updateStreamingReply(body, text) {
+    const next = document.createElement('div');
+    next.dataset.streamingDraft = '';
+    renderBlocks(next, text.split(/\r?\n/), false);
+    updateStreamingChildren(body, next);
+}
+
+function updateStreamingChildren(body, next) {
+    const current = [...body.childNodes];
+    const incoming = [...next.childNodes];
+    for (let index = 0; index < incoming.length; index++) {
+        const node = current[index];
+        const replacement = incoming[index];
+        if (!node) {
+            body.append(replacement);
+        } else if (node.dataset?.fileReference && node.dataset.fileReference === replacement.dataset?.fileReference &&
+            node.label === replacement.label && node.implicit === replacement.implicit &&
+            node.proseLabel === replacement.proseLabel) {
+            continue;
+        } else if (node.nodeType === 3 && replacement.nodeType === 3) {
+            if (node.data !== replacement.data) node.data = replacement.data;
+        } else if (streamingContainers.has(node.localName) &&
+            node.cloneNode(false).isEqualNode(replacement.cloneNode(false))) {
+            updateStreamingChildren(node, replacement);
+        } else if (!node.isEqualNode(replacement)) {
+            node.replaceWith(replacement);
+        }
+    }
+    for (const node of current.slice(incoming.length)) node.remove();
+}
+
 function renderBlocks(body, lines, loadPreviews, depth = 0) {
     if (depth >= 24) {
         body.append(lines.join('\n'));

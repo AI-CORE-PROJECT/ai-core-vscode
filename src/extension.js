@@ -300,6 +300,21 @@ function activate(context) {
                 if (state.focused) void receiveHistoryRequest();
             }));
     }
+    async function openIndexedConversation(result) {
+        const request = { id: result.id, provider: result.provider, expires: Date.now() + 120000 };
+        if (result.workspace.uri === indexedWorkspace?.uri) {
+            pendingHistoryOpen = request;
+            await vscode.commands.executeCommand('ai-core.chat.focus');
+            await revealHistoryConversation?.();
+        } else {
+            const target = vscode.Uri.parse(result.workspace.uri);
+            await vscode.workspace.fs.stat(target);
+            await mkdir(requestDirectory, { recursive: true });
+            await writeHistoryFile(join(requestDirectory, requestFilename(result.workspace.uri)), request);
+            await vscode.commands.executeCommand('vscode.openFolder', target, true);
+        }
+    }
+
     async function searchGlobalHistory() {
         const picker = vscode.window.createQuickPick();
         picker.title = uiText('Buscar en el historial global');
@@ -325,18 +340,7 @@ function activate(context) {
             if (!result) return;
             picker.hide();
             try {
-                const request = { id: result.id, provider: result.provider, expires: Date.now() + 120000 };
-                if (result.workspace.uri === indexedWorkspace?.uri) {
-                    pendingHistoryOpen = request;
-                    await vscode.commands.executeCommand('ai-core.chat.focus');
-                    await revealHistoryConversation?.();
-                } else {
-                    const target = vscode.Uri.parse(result.workspace.uri);
-                    await vscode.workspace.fs.stat(target);
-                    await mkdir(requestDirectory, { recursive: true });
-                    await writeHistoryFile(join(requestDirectory, requestFilename(result.workspace.uri)), request);
-                    await vscode.commands.executeCommand('vscode.openFolder', target, true);
-                }
+                await openIndexedConversation(result);
             } catch {
                 void vscode.window.showErrorMessage(uiText('No se pudo abrir la conversación guardada.'));
             }
@@ -1023,6 +1027,35 @@ function activate(context) {
                         }).catch(() => publish({ type: 'session-error' }));
                     } else if (message?.type === 'global-history-search') {
                         await searchGlobalHistory();
+                    } else if (message?.type === 'global-history-list') {
+                        const { revision, query, showArchived } = message;
+                        if (!Number.isSafeInteger(revision) || typeof query !== 'string') return;
+                        try {
+                            const indexes = (await readWorkspaceIndexes(indexDirectory))
+                                .filter(index => index.workspace.uri !== indexedWorkspace?.uri)
+                                .map(index => ({ ...index, conversations: showArchived === true ? index.conversations :
+                                    index.conversations.filter(entry => !entry.archived) }));
+                            publish({ type: 'global-history-list', revision,
+                                entries: searchWorkspaceIndexes(indexes, query).map(entry => ({
+                                    ...entry, providerName: providers[entry.provider]?.name,
+                                })) });
+                        } catch {
+                            publish({ type: 'global-history-list', revision,
+                                error: uiText('No se pudo cargar el historial global.') });
+                        }
+                    } else if (message?.type === 'global-history-select') {
+                        try {
+                            const index = (await readWorkspaceIndexes(indexDirectory)).find(({ workspace }) =>
+                                workspace.uri === message.workspace && workspace.uri !== indexedWorkspace?.uri);
+                            const entry = index?.conversations.find(({ id }) => id === message.id);
+                            if (!entry) {
+                                void vscode.window.showWarningMessage(uiText('La conversación guardada ya no está disponible.'));
+                                return;
+                            }
+                            await openIndexedConversation({ ...entry, workspace: index.workspace });
+                        } catch {
+                            void vscode.window.showErrorMessage(uiText('No se pudo abrir la conversación guardada.'));
+                        }
                     } else if (message?.type === 'history-load') {
                         try {
                             await historyWrites;
@@ -1468,28 +1501,42 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     <input id="history-search" type="search" placeholder="Buscar conversaciones" aria-label="Buscar conversaciones">
                     <button id="clear-history-search" class="quiet" type="button" aria-label="Limpiar b&#250;squeda" title="Limpiar b&#250;squeda (Esc)" hidden>${icon("close")}</button>
                 </div>
-                <button id="global-history-search" class="quiet" type="button">${icon("search")}<span>Buscar en todos los espacios</span></button>
                 <div class="history-filters">
-                    <span id="history-count"></span>
                     <button id="show-archived" class="quiet" type="button" aria-pressed="false">${icon("archive")}<span>Mostrar archivadas</span></button>
                 </div>
-                <div id="history-stop-slot">
-                    <button id="stop-background" class="quiet history-stop" type="button" aria-label="Detener respuesta en curso" title="Detener respuesta en curso" hidden>${icon("stop")}<span>Detener</span></button>
+                <div id="history-scroll">
+                    <section class="history-section" aria-labelledby="project-history-title">
+                        <div class="history-section-header">
+                            <h2 id="project-history-title">Chats del proyecto</h2>
+                            <span id="history-count"></span>
+                        </div>
+                        <div id="history-stop-slot">
+                            <button id="stop-background" class="quiet history-stop" type="button" aria-label="Detener respuesta en curso" title="Detener respuesta en curso" hidden>${icon("stop")}<span>Detener</span></button>
+                        </div>
+                        <p id="provider-history-status" role="status" hidden></p>
+                        <p id="history-loading" role="status">Cargando historial&#8230;</p>
+                        <p id="history-error" role="status"></p>
+                        <button id="history-reload" class="quiet" type="button" hidden>Reintentar carga</button>
+                        <p id="history-no-results" hidden>No hay conversaciones con estos filtros.</p>
+                        <section id="history-empty" hidden>
+                            <p>Te damos la bienvenida a AI-CORE.</p>
+                            <button id="first-conversation" type="button">Nueva conversaci&#243;n</button>
+                        </section>
+                        <section id="draft-section" hidden>
+                            <h2>Borradores sin enviar</h2>
+                            <div id="unsent-drafts"></div>
+                        </section>
+                        <div id="history"></div>
+                    </section>
+                    <section class="history-section" aria-labelledby="global-history-title">
+                        <div class="history-section-header">
+                            <h2 id="global-history-title">Chats globales</h2>
+                            <button id="global-history-search" class="quiet" type="button" aria-label="Buscar en todos los espacios" title="Buscar en todos los espacios">${icon("search")}</button>
+                        </div>
+                        <p id="global-history-status" class="history-section-status" role="status">Cargando historial global…</p>
+                        <div id="global-history"></div>
+                    </section>
                 </div>
-                <p id="provider-history-status" role="status" hidden></p>
-                <p id="history-loading" role="status">Cargando historial&#8230;</p>
-                <p id="history-error" role="status"></p>
-                <button id="history-reload" class="quiet" type="button" hidden>Reintentar carga</button>
-                <p id="history-no-results" hidden>No hay conversaciones con estos filtros.</p>
-                <section id="history-empty" hidden>
-                    <p>Te damos la bienvenida a AI-CORE.</p>
-                    <button id="first-conversation" type="button">Nueva conversaci&#243;n</button>
-                </section>
-                <section id="draft-section" hidden>
-                    <h2>Borradores sin enviar</h2>
-                    <div id="unsent-drafts"></div>
-                </section>
-                <div id="history"></div>
             </nav>
             <p id="history-save-error" class="chat-status" role="status"></p>
             <button id="retry-history-save" class="quiet" type="button" hidden>Reintentar guardado</button>

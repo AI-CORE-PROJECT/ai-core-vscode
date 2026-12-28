@@ -745,7 +745,10 @@ let linkCheckTimer;
 
 function checkPendingFiles() {
     linkCheckTimer = undefined;
-    const entries = [...pendingFileLinks];
+    const entries = [...pendingFileLinks].flatMap(([target, nodes]) => {
+        const rendered = nodes.filter(node => !node.closest('[data-streaming-draft]'));
+        return rendered.length ? [[target, rendered]] : [];
+    });
     pendingFileLinks.clear();
     for (let i = 0; i < entries.length; i += 64) {
         const batch = entries.slice(i, i + 64);
@@ -2027,7 +2030,7 @@ function openConversation(id, removing = false, targetTurn) {
         const nearEnd = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
         transcriptPositions.set(conversation, nearEnd ? undefined : transcript.scrollTop);
     } else {
-        historyPosition = get('history').scrollTop;
+        historyPosition = get('history-scroll').scrollTop;
     }
     conversation = id;
     lastResult.hidden = true;
@@ -2043,6 +2046,7 @@ function openConversation(id, removing = false, targetTurn) {
     fileContext = draft?.files ?? [];
     renderAttachments();
     renderHistory();
+    if (!id) loadGlobalHistory();
     const showTranscript = () => {
         transcriptLoad = undefined;
         const position = transcriptPositions.get(id);
@@ -2090,6 +2094,7 @@ function historySnippet(text) {
 function renderHistory() {
     renderHistorySaveStatus();
     const history = get('history');
+    const scroll = get('history-scroll');
     const search = get('history-search');
     const query = search.value.toLowerCase().trim();
     get('clear-history-search').hidden = !search.value;
@@ -2102,7 +2107,7 @@ function renderHistory() {
     stop.setAttribute('aria-label', stop.title);
     const entries = [...conversations].reverse().filter(([, entry]) => entry.provider === activeProvider && (entry.records.length || entry.storedThreadId))
         .sort(([, a], [, b]) => Number(!!b.pinned) - Number(!!a.pinned) || (b.updatedAt || 0) - (a.updatedAt || 0));
-    if (!get('recent').hidden) historyPosition = history.scrollTop;
+    if (!get('recent').hidden) historyPosition = scroll.scrollTop;
     history.replaceChildren();
     for (const [id, entry] of entries) {
         if (entry.archived && !showArchived) continue;
@@ -2230,7 +2235,7 @@ function renderHistory() {
         unsent.append(resume);
     }
     get('draft-section').hidden = !unsent.childElementCount;
-    history.scrollTop = historyPosition;
+    scroll.scrollTop = historyPosition;
     input.placeholder = active ? uiText('Pedir cambios de seguimiento') : uiText('¿Qué quieres hacer?');
     renderFollowUps();
     updateControls();
@@ -2271,9 +2276,55 @@ window.addEventListener('keydown', event => {
     event.preventDefault();
     openStart();
 });
-function refreshHistoryFilters() {
-    get('history').scrollTop = 0;
+let globalHistoryRevision = 0;
+let globalHistoryTimer;
+
+function loadGlobalHistory(delay = 0) {
+    clearTimeout(globalHistoryTimer);
+    const revision = ++globalHistoryRevision;
+    const request = () => vscode.postMessage({ type: 'global-history-list', revision,
+        query: get('history-search').value, showArchived: get('show-archived').getAttribute('aria-pressed') === 'true' });
+    if (delay) globalHistoryTimer = setTimeout(request, delay);
+    else request();
+}
+
+function renderGlobalHistory({ entries = [], error }) {
+    const history = get('global-history');
+    history.replaceChildren();
+    for (const entry of entries) {
+        const row = document.createElement('div');
+        row.className = 'history-item';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'quiet history-open';
+        const title = document.createElement('strong');
+        title.textContent = entry.title;
+        title.title = entry.title;
+        const meta = document.createElement('span');
+        meta.className = 'history-meta';
+        meta.textContent = [entry.workspace.name, entry.providerName, relativeDate(entry.updatedAt),
+            entry.archived && uiText('Archivada')].filter(Boolean).join(' · ');
+        button.append(title, meta);
+        button.addEventListener('click', () => vscode.postMessage({
+            type: 'global-history-select', workspace: entry.workspace.uri, id: entry.id,
+        }));
+        row.append(button);
+        history.append(row);
+    }
+    const status = get('global-history-status');
+    status.hidden = !!entries.length;
+    status.textContent = error || uiText(get('history-search').value.trim()
+        ? 'No hay conversaciones con estos filtros.' : 'No hay chats guardados en otros espacios de trabajo.');
+}
+
+window.addEventListener('focus', () => {
+    if (!get('recent').hidden) loadGlobalHistory();
+});
+
+function refreshHistoryFilters(delay = 0) {
+    get('history-scroll').scrollTop = 0;
     renderHistory();
+    loadGlobalHistory(delay);
 }
 function clearHistorySearch() {
     const search = get('history-search');
@@ -2281,7 +2332,7 @@ function clearHistorySearch() {
     refreshHistoryFilters();
     search.focus();
 }
-get('history-search').addEventListener('input', refreshHistoryFilters);
+get('history-search').addEventListener('input', () => refreshHistoryFilters(150));
 get('global-history-search').addEventListener('click', () => vscode.postMessage({ type: 'global-history-search' }));
 get('history-search').addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !event.currentTarget.value) return;
@@ -2833,6 +2884,9 @@ window.addEventListener('message', ({ data }) => {
         case 'global-history-open':
             if (conversations.has(data.id)) openConversation(data.id);
             break;
+        case 'global-history-list':
+            if (data.revision === globalHistoryRevision) renderGlobalHistory(data);
+            break;
         case 'history-action': {
             const entry = conversations.get(data.id);
             if (!entry || (data.id === turnConversation && (busy || submitting))) break;
@@ -3075,7 +3129,8 @@ window.addEventListener('message', ({ data }) => {
                     if (replies.get(data.item) !== reply) return;
                     const keepAtEnd = conversation === turnConversation &&
                         transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
-                    renderReply(reply.body, reply.text, false);
+                    updateStreamingReply(reply.body, reply.text);
+                    refreshFileReferences();
                     if (keepAtEnd) transcript.scrollTop = transcript.scrollHeight;
                 });
             }
@@ -3231,7 +3286,8 @@ window.addEventListener('message', ({ data }) => {
                 get('history-search').value = '';
                 get('show-archived').setAttribute('aria-pressed', 'false');
                 historyPosition = 0;
-                get('history').scrollTop = 0;
+                get('history-scroll').scrollTop = 0;
+                loadGlobalHistory();
                 activeName = data.name;
                 if (startupPending.has('account-profile') && activeProvider === 'codex') {
                     startupPending.add('provider-history');
@@ -3268,6 +3324,7 @@ function localizeProvider(name, status) {
 }
 
 vscode.postMessage({ type: 'history-load' });
+loadGlobalHistory();
 initRecovery();
 initContext();
 initNotices();

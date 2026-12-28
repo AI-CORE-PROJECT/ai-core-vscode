@@ -1,6 +1,10 @@
 # Changes
 
-## Unreleased
+## 0.5.0
+
+- Show the current workspace history under **Chats del proyecto** and saved chats from other workspaces under **Chats globales**.
+
+- Keep rendered Markdown and validated file links stable while the assistant streams more text.
 
 - Expand **Completado** to see the steps for that turn. Local history retains a bounded preview of each step's output.
 

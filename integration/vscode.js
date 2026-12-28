@@ -163,6 +163,20 @@ async function chat(provider) {
         send({ type: 'history-saved', revision: historyRevision });
         check(get('history-save-status').textContent === 'Historial activado', 'history status enabled');
         check(!get('global-history-search').closest('[hidden]'), 'global search available in history');
+        const projectSection = get('project-history-title').closest('section');
+        const globalSection = get('global-history-title').closest('section');
+        check(projectSection.contains(get('history')) && projectSection.nextElementSibling === globalSection,
+            'project chat list appears above the global chat list');
+        send({ type: 'global-history-list', revision: globalHistoryRevision, entries: [{
+            id: 'outside-chat', title: 'Sample conversation', workspace: { uri: 'file:///sample-workspace', name: 'Sample workspace' },
+            providerName: 'Codex',
+        }] });
+        const globalChat = globalSection.querySelector('.history-open');
+        check(globalChat.textContent.includes('Sample workspace') && !projectSection.textContent.includes('Sample conversation'),
+            'global chats show their workspace and stay separate from project chats');
+        globalChat.click();
+        send({ type: 'global-history-list', revision: globalHistoryRevision - 1, entries: [] });
+        check(globalChat.isConnected, 'outdated global search results are ignored');
         saveHistory();
         check(get('history-save-status').textContent === 'Guardando historial…', 'history status saving');
         send({ type: 'history-save-error', revision: historyRevision, error: 'Error de prueba' });
@@ -623,8 +637,18 @@ async function chat(provider) {
         send(modified);
         check(liveRow.isConnected, 'stable diff click target during streaming');
         liveRow.click();
-        send({ type: 'reply', item: 'example-link', text: tick + 'example.js' + tick + ' [Extension package](fixture.vsix)' });
+        const richText = '## Example\\n\\n- ' + tick + 'example.js' + tick + ' [Extension package](fixture.vsix)';
+        send({ type: 'delta', item: 'example-link', text: richText });
+        await new Promise(resolve => requestAnimationFrame(resolve));
         await waitForLinks();
+        const richBody = replies.get('example-link').body;
+        const heading = richBody.querySelector('h2');
+        const fileLink = richBody.querySelector('.chat-link');
+        send({ type: 'delta', item: 'example-link', text: '\\n- **New item**' });
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        check(heading && fileLink && richBody.querySelector('h2') === heading && richBody.querySelector('.chat-link') === fileLink &&
+            richBody.querySelector('li strong')?.textContent === 'New item',
+            'streaming preserves existing rich text and validated links while adding list items');
         turnStream.querySelector('.turn-activity .chat-link').click();
         for (const link of turnStream.querySelectorAll('.assistant-message .chat-link')) link.click();
         const command = { type: 'activity', item: 'sample-task', kind: 'command', label: 'Sample command',
@@ -741,7 +765,10 @@ async function chat(provider) {
             let retrySent = false;
             let catalogRequests = 0;
             const languages = [];
+            let openedGlobalChat = false;
             web.onDidReceiveMessage(message => {
+                if (message.type === 'global-history-select' && message.id === 'outside-chat' &&
+                    message.workspace === 'file:///sample-workspace') openedGlobalChat = true;
                 if (message.type === 'validate-file-links') {
                     validateFileLinks(message.targets).then(keys =>
                         web.postMessage({ type: 'validated-file-links', id: message.id, keys }), reject);
@@ -773,6 +800,7 @@ async function chat(provider) {
                     preferences[2].model !== 'other' || preferences[2].effort !== '')) {
                     reject(new Error('Unexpected provider preference writes'));
                 } else if (message.ok && catalogRequests !== 1) reject(new Error('Expected one catalog request per Webview'));
+                else if (message.ok && !openedGlobalChat) reject(new Error('Global history selection did not reach the extension host'));
                 else if (message.ok && !retrySent) reject(new Error('Retry did not reach the extension host'));
                 else if (message.ok && !historicalDiff) reject(new Error('Missing historical file diff'));
                 else if (message.ok && liveClicks !== 1) reject(new Error('Unexpected live diff clicks'));
