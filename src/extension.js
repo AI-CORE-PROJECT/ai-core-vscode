@@ -4,7 +4,7 @@ const { existsSync } = require('node:fs');
 const { open, realpath, stat } = require('node:fs/promises');
 const { homedir } = require('node:os');
 const { tmpdir } = require('node:os');
-const { extname, isAbsolute, join, relative, resolve, sep } = require('node:path');
+const { basename, extname, isAbsolute, join, relative, resolve, sep } = require('node:path');
 const { fileURLToPath } = require('node:url');
 const { randomBytes } = require('node:crypto');
 const { createInteractions } = require('./interaction');
@@ -221,7 +221,13 @@ function activate(context) {
             revealPendingResult();
         },
     }));
-    async function notifyWindows(provider, text, thread_id, turn_id) {
+    function projectTitle(directory = workspaceDirectory()) {
+        return directory === tmpdir() ? vscode.workspace.name || uiText('Espacio de trabajo') : basename(directory);
+    }
+    function notifyProject(text) {
+        return showWindowsToast(projectTitle(), text);
+    }
+    async function notifyWindows(title, text, thread_id, turn_id) {
         const token = randomBytes(16).toString('hex');
         const uri = await vscode.env.asExternalUri(vscode.Uri.from({
             scheme: vscode.env.uriScheme, authority: context.extension.id, path: '/result/' + token,
@@ -231,7 +237,7 @@ function activate(context) {
         if (context.workspaceState.get('chatHistorySnapshot')?.persistent) {
             void Promise.resolve(context.workspaceState.update('notificationTargets', [...targets])).catch(() => {});
         }
-        return showWindowsToast(provider, text, uri.toString());
+        return showWindowsToast(title, text, uri.toString());
     }
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
         if (!event.affectsConfiguration('aiCore.interfaceLanguage')) return;
@@ -254,11 +260,11 @@ function activate(context) {
         const checkpoints = history.checkpoints.filter(row => row?.[1]?.expires > Date.now());
         if (checkpoints.length !== history.checkpoints.length) {
             historyWrites = Promise.resolve(context.workspaceState.update('chatHistorySnapshot', { ...history, checkpoints }))
-                .catch(() => vscode.window.showWarningMessage(uiText('No se pudieron eliminar las capturas caducadas.')));
+                .catch(() => notifyProject(uiText('No se pudieron eliminar las capturas caducadas.')));
         }
     }
     const toolCatalog = loadToolCatalog(join(homedir(), '.ai-core')).catch(() => []);
-    const reviewTurnFiles = registerTurnReview(vscode, context, openFileLink);
+    const reviewTurnFiles = registerTurnReview(vscode, context, openFileLink, notifyProject);
     let selected = incoming?.provider ?? context.globalState.get('activeProvider', 'codex');
     if (!Object.hasOwn(providers, selected)) selected = 'codex';
     const accountTerminals = new Map();
@@ -275,14 +281,14 @@ function activate(context) {
                 if (deliverFile) await deliverFile(file);
                 else {
                     if (pendingFiles.size >= 3 && !pendingFiles.has(file.uri)) {
-                        void vscode.window.showWarningMessage(uiText('Adjunta hasta tres archivos o selecciones.'));
+                        void notifyProject(uiText('Adjunta hasta tres archivos o selecciones.'));
                         return;
                     }
                     pendingFiles.set(file.uri, file);
                 }
                 await vscode.commands.executeCommand('ai-core.chat.focus');
             } catch {
-                void vscode.window.showWarningMessage(uiText('El archivo debe contener texto legible y ocupar hasta 32 KB.'));
+                void notifyProject(uiText('El archivo debe contener texto legible y ocupar hasta 32 KB.'));
             }
         }),
         vscode.window.onDidCloseTerminal(terminal => {
@@ -569,7 +575,10 @@ function activate(context) {
                     if (['turn.started', 'turn.waiting', 'turn.completed', 'turn.acknowledged'].includes(message?.type)) {
                         const { thread_id, turn_id } = message;
                         if (typeof thread_id !== 'string' || typeof turn_id !== 'string') return;
-                        if (message.type === 'turn.started') notificationTurn = { thread_id, turn_id };
+                        if (message.type === 'turn.started') {
+                            notificationTurn = { thread_id, turn_id, title: projectTitle(activeTurn?.directory) };
+                        }
+                        const title = notificationTurn?.title;
                         if (message.type === 'turn.completed' || message.type === 'turn.waiting') {
                             if (notificationTurn?.thread_id !== thread_id || notificationTurn.turn_id !== turn_id) return;
                             if (message.type === 'turn.completed') notificationTurn = undefined;
@@ -586,7 +595,7 @@ function activate(context) {
                             const focused = message.chatFocused && view.visible && vscode.window.state.focused;
                             const notice = turnNotification(mode, message, focused);
                             if (notice) {
-                                void notifyWindows(providers[selected].name, notice.text, thread_id, turn_id).catch(() => {});
+                                void notifyWindows(title, notice.text, thread_id, turn_id).catch(() => {});
                             }
                         }
                         return;
@@ -615,7 +624,7 @@ function activate(context) {
                     } else if (message?.type === 'open-worktree' && vscode.workspace.isTrusted) {
                         const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(workspaceDirectory()));
                         if (!folder || folder.uri.scheme !== 'file') {
-                            void vscode.window.showErrorMessage(uiText('Abre una carpeta local con un repositorio Git.'));
+                            void notifyProject(uiText('Abre una carpeta local con un repositorio Git.'));
                             return;
                         }
                         const provider = selected;
@@ -635,7 +644,7 @@ function activate(context) {
                             });
                             await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(directory), true);
                         } catch {
-                            void vscode.window.showErrorMessage(directory ? uiText('Abre el worktree creado en ') + directory :
+                            void notifyProject(directory ? uiText('Abre el worktree creado en ') + directory :
                                 uiText('No se pudo crear el worktree. Comprueba Git, el último commit y los permisos de la carpeta.'));
                         }
                     } else if (message?.type === 'select' && Object.hasOwn(providers, message.provider)) {
@@ -649,7 +658,7 @@ function activate(context) {
                         try {
                             await context.globalState.update('approvalDefaults', approvalDefaults(message.defaults));
                         } catch {
-                            void vscode.window.showErrorMessage(uiText('No se pudieron guardar los permisos predeterminados de AI-CORE.'));
+                            void notifyProject(uiText('No se pudieron guardar los permisos predeterminados de AI-CORE.'));
                         }
                         publish({ type: 'approval-settings', defaults: approvalDefaults(context.globalState.get('approvalDefaults')) });
                     } else if (message?.type === 'save-language' && ['auto', 'es', 'en', 'zh-CN'].includes(message.language)) {
@@ -657,7 +666,7 @@ function activate(context) {
                             await vscode.workspace.getConfiguration('aiCore').update('interfaceLanguage', message.language,
                                 vscode.ConfigurationTarget.Global);
                         } catch {
-                            void vscode.window.showErrorMessage(uiText('No se pudo guardar el idioma.'));
+                            void notifyProject(uiText('No se pudo guardar el idioma.'));
                         }
                     } else if (message?.type === 'notification-settings') {
                         const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'always');
@@ -666,7 +675,7 @@ function activate(context) {
                         try {
                             await vscode.workspace.getConfiguration('aiCore').update('turnNotifications', message.mode, vscode.ConfigurationTarget.Global);
                         } catch {
-                            void vscode.window.showErrorMessage(uiText('No se pudo guardar la preferencia de notificaciones de AI-CORE.'));
+                            void notifyProject(uiText('No se pudo guardar la preferencia de notificaciones de AI-CORE.'));
                         }
                     } else if (message?.type === 'account-quota') {
                         await refreshQuota();
@@ -680,7 +689,7 @@ function activate(context) {
                         } catch {
                             // Report handlers that reject the browser request.
                         }
-                        void vscode.window.showErrorMessage(uiText('No se pudo abrir la p\u00e1gina de la cuenta en el navegador.'));
+                        void notifyProject(uiText('No se pudo abrir la p\u00e1gina de la cuenta en el navegador.'));
                     } else if (message?.type === 'account-preview' && Object.hasOwn(providers, message.provider)) {
                         if (message.provider === selected) return;
                         await refresh(message.provider, true);
@@ -689,7 +698,7 @@ function activate(context) {
                             name: 'AI-CORE - Uso de Claude Code', shellPath: executableFor('claude'), cwd: homedir(),
                         });
                         terminal.show();
-                        void vscode.window.showInformationMessage(uiText('Escribe /usage en Claude Code para consultar la cuota.'));
+                        void notifyProject(uiText('Escribe /usage en Claude Code para consultar la cuota.'));
                     } else if (message?.type === 'send') {
                         if (preparing || activeTurn || chat?.active) return;
                         if (revertingFiles) {
@@ -822,9 +831,7 @@ function activate(context) {
                         } catch {
                             if (typeof message.target !== 'string' || message.target.length > 4096) return;
                             publish({ type: 'file-link-unavailable', target: message.target });
-                            const copy = uiText('Copiar ruta');
-                            const action = await vscode.window.showWarningMessage(uiText('No se pudo abrir el archivo enlazado.'), copy);
-                            if (action === copy) await vscode.env.clipboard.writeText(message.target);
+                            void notifyProject(uiText('No se pudo abrir el archivo enlazado.'));
                         }
                     } else if (message?.type === 'models' && ready()) {
                         const id = selected;
@@ -995,9 +1002,9 @@ function activate(context) {
                         if (target) {
                             try {
                                 await vscode.workspace.fs.writeFile(target, Buffer.from(text));
-                                void vscode.window.showInformationMessage(uiText('Archivo exportado desde AI-CORE.'));
+                                void notifyProject(uiText('Archivo exportado.'));
                             } catch {
-                                void vscode.window.showErrorMessage(uiText('No se pudo escribir el archivo exportado.'));
+                                void notifyProject(uiText('No se pudo escribir el archivo exportado.'));
                             }
                         }
                     } else if (message?.type === 'stop') {
@@ -1035,7 +1042,7 @@ function activate(context) {
                         accountTerminals.set(id, { terminal, refresh: () => refresh(id) });
                         terminal.show();
                         if (id === 'copilot' && message.type !== 'login') {
-                            void vscode.window.showInformationMessage(message.type === 'logout'
+                            void notifyProject(message.type === 'logout'
                                 ? uiText('Usa /logout en Copilot CLI para cerrar sesi\u00f3n.')
                                 : uiText('Usa /user en Copilot CLI para consultar o cambiar la cuenta.'));
                         }
@@ -1120,6 +1127,8 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-grip" viewBox="0 0 16 16" stroke="none" fill="currentColor"><circle cx="6" cy="3" r="1.1"/><circle cx="10" cy="3" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="13" r="1.1"/><circle cx="10" cy="13" r="1.1"/></symbol>
         <symbol id="icon-ellipsis" viewBox="0 0 16 16" stroke="none" fill="currentColor"><circle cx="3" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="13" cy="8" r="1.2"/></symbol>
         <!-- lucide-static 1.96.0, see docs/LUCIDE-LICENSE.md -->
+        <symbol id="icon-lucide-git-branch" viewBox="0 0 24 24"><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></symbol>
+        <symbol id="icon-lucide-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></symbol>
         <symbol id="icon-lucide-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></symbol>
         <symbol id="icon-lucide-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></symbol>
         <symbol id="icon-lucide-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></symbol>

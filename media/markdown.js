@@ -36,21 +36,31 @@ const proseIcons = new Map([
     ['🎯', 'target', 'Objetivo'], ['🔧', 'wrench', 'Ajustes'], ['📄', 'file-text', 'Archivo'],
 ].flatMap(([characters, ...spec]) => Array.from(characters, character => [character, spec])));
 
+const branchMention = /^(?:ramas?|branches|branch|\u5206\u652f)$/iu;
+const repositoryMention = /^(?:repositorios?|repositor(?:y|ies)|\u4ed3\u5e93)$/iu;
+
 function appendProse(container, text) {
-    const fragments = text.split(/((?:[✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?))/u);
+    const fragments = text.split(/((?:[✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?|(?<![\p{L}\p{N}_])(?:ramas?|branches|branch|repositorios?|repositor(?:y|ies))(?![\p{L}\p{N}_])|\u5206\u652f|\u4ed3\u5e93))/giu);
     for (const fragment of fragments) {
         if (!fragment) continue;
-        const spec = proseIcons.get(fragment.replace(/\uFE0F$/, ''));
+        const mention = branchMention.test(fragment) ? 'git-branch' :
+            repositoryMention.test(fragment) ? 'book' : undefined;
+        const spec = proseIcons.get(fragment.replace(/\uFE0F$/, '')) ?? (mention ? [mention] : undefined);
         if (spec) {
             const [name, label, tone] = spec;
             const glyph = document.createElement('span');
             glyph.className = 'prose-icon';
             glyph.dataset.tone = tone || 'neutral';
-            glyph.setAttribute('role', 'img');
-            glyph.setAttribute('aria-label', uiText(label));
-            glyph.title = uiText(label);
+            if (mention) {
+                glyph.setAttribute('aria-hidden', 'true');
+            } else {
+                glyph.setAttribute('role', 'img');
+                glyph.setAttribute('aria-label', uiText(label));
+                glyph.title = uiText(label);
+            }
             glyph.append(icon('lucide-' + name));
             container.append(glyph);
+            if (mention) container.append(' ' + fragment);
         } else {
             container.append(fragment);
         }

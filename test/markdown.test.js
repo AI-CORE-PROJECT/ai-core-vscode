@@ -39,3 +39,20 @@ test('Markdown preserves readable formula source and renders prose structure', (
     assert.equal(body.children[0].children.find(child => child.tag === 'strong').textContent, 'In progress');
     assert.equal(body.children[1].children[0].tag, 'code');
 });
+
+test('Git mentions in prose render Lucide icons while inline code stays literal', () => {
+    const source = readFileSync(join(__dirname, '../media/markdown.js'), 'utf8');
+    const render = vm.runInNewContext(source + '\nrenderReply', {
+        document: { createElement: node },
+        artifactPreviews: new Map(),
+        icon: node,
+        uiText: value => value,
+        addInlineLink: () => false,
+    });
+    const body = node('div');
+    render(body, 'La **rama** principal del repositorio. Usa `git branch`.');
+    const paragraph = body.children[0];
+    assert.equal(paragraph.children[1].children[0].children[0].tag, 'lucide-git-branch');
+    assert.equal(paragraph.children.find(child => child.className === 'prose-icon').children[0].tag, 'lucide-book');
+    assert.equal(paragraph.children.find(child => child.tag === 'code').textContent, 'git branch');
+});

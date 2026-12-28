@@ -9,7 +9,7 @@ function canRevert(file) {
         !file.oldText.includes('\0') && !file.newText.includes('\0');
 }
 
-async function revertChanges(vscode, files, canEdit, redo = false) {
+async function revertChanges(vscode, files, canEdit, notifyProject, redo = false) {
     const action = redo ? uiText('Rehacer') : uiText('Revertir');
     if (redo) files = files.map(file => ({ ...file, oldText: file.newText, newText: file.oldText }));
     if (!files.every(canRevert)) throw new Error('Missing verified snapshots');
@@ -49,7 +49,7 @@ async function revertChanges(vscode, files, canEdit, redo = false) {
     }
     if (!canEdit() || !await vscode.workspace.applyEdit(edits)) throw new Error('Could not apply undo');
     await vscode.window.showTextDocument(documents[0], { preview: false }).catch(() => undefined);
-    void vscode.window.showInformationMessage(uiText('Cambios aplicados en el editor. Revisa y guarda los ficheros.'));
+    void notifyProject(uiText('Cambios aplicados en el editor. Revisa y guarda los ficheros.'));
     return files.map(file => file.originalPath ?? file.path);
 }
 
@@ -80,7 +80,7 @@ function reviewDocument(files, turn, time) {
     return lines.join('\n');
 }
 
-function registerTurnReview(vscode, context, openFileLink) {
+function registerTurnReview(vscode, context, openFileLink, notifyProject) {
     const documents = new Map();
     context.subscriptions.push(
         vscode.workspace.registerTextDocumentContentProvider(scheme, {
@@ -216,7 +216,7 @@ function registerTurnReview(vscode, context, openFileLink) {
             const working = await workspaceFile(files[0]).catch(() => undefined);
             if (working) {
                 await vscode.window.showTextDocument(working, { preview: false });
-                void vscode.window.showInformationMessage(uiText('Archivo abierto. No hay una versión anterior disponible para comparar.'));
+                void notifyProject(uiText('Archivo abierto. No hay una versión anterior disponible para comparar.'));
                 return;
             }
         }
@@ -255,7 +255,7 @@ function registerTurnReview(vscode, context, openFileLink) {
         const { action, path, turn, time } = message;
         if (action === 'revert' || action === 'redo') {
             if (files.length !== message.files.length) throw new Error('Incomplete file selection');
-            return revertChanges(vscode, files, canEdit, action === 'redo');
+            return revertChanges(vscode, files, canEdit, notifyProject, action === 'redo');
         }
         if (action === 'diff') {
             await openReview(files, turn, time, !message.historical);
@@ -275,7 +275,7 @@ function registerTurnReview(vscode, context, openFileLink) {
             if (file.operation === 'delete') throw new Error('Deleted file');
             await openFileLink((await workspaceFile(file)).toString());
         }
-        if (['file-revert', 'file-redo'].includes(action) && canEdit()) return revertChanges(vscode, [file], canEdit, action === 'file-redo');
+        if (['file-revert', 'file-redo'].includes(action) && canEdit()) return revertChanges(vscode, [file], canEdit, notifyProject, action === 'file-redo');
     };
 }
 

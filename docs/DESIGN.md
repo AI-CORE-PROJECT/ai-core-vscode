@@ -28,6 +28,7 @@ text is available. The chat continues to show bounded tool previews instead
 of including raw MCP request payloads in the transcript.
 
 
+Lucide icons identify branch and repository mentions in chat prose.
 Links keep their icons and labels together. Tables fit their content and scroll
 when wider than the panel. Code blocks use a compact copy toolbar, with export
 for patches. Formula tooltips retain the original LaTeX source.

@@ -791,7 +791,16 @@ window.addEventListener('message', ({ data }) => {
         refreshFileReferences();
     } else if (data.type === 'file-link-unavailable') {
         for (const node of document.querySelectorAll('[data-file-reference]')) {
-            if (node.dataset.fileReference === data.target) node.fileKey = null;
+            if (node.dataset.fileReference !== data.target) continue;
+            node.fileKey = null;
+            if (node.nextElementSibling?.classList.contains('file-link-copy')) continue;
+            const copy = document.createElement('button');
+            copy.type = 'button';
+            copy.className = 'quiet file-link-copy';
+            copy.textContent = uiText('Copiar ruta');
+            copy.onclick = () => navigator.clipboard.writeText(data.target)
+                .catch(() => showError('No se pudo copiar.'));
+            node.after(copy);
         }
         refreshFileReferences();
     }
@@ -1718,7 +1727,7 @@ function addRecord(record, index) {
             actions.append(time);
         }
         addCopyAction(actions, record.text);
-        addAction(actions, uiText('Editar en una rama'), () => forkAt(index, false), uiText('Editar en una rama'), 'edit');
+        addAction(actions, uiText('Editar en una rama'), () => forkAt(index, false), uiText('Editar en una rama'), 'lucide-git-branch');
     }
     message.article.append(actions);
     return message.article;

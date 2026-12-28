@@ -1,5 +1,22 @@
 # Changes
 
+## 0.4.5
+
+- Windows notifications use the project folder name as their title and show the result or message in the body.
+
+## 0.4.4
+
+- Windows shows AI-CORE as the notification title and the result or message as the body. Windows supplies the Visual Studio Code app label.
+
+## 0.4.3
+
+- Windows notifications use Visual Studio Code as the title and show the result or message in the body.
+
+## 0.4.2
+
+- AI-CORE sends passive notifications through Windows, including feedback for editor actions. Confirmation dialogs still open in VS Code when an action requires a decision.
+- Lucide icons mark branch and repository mentions in chat responses.
+
 ## 0.4.1
 
 - Completion notifications appear only in Windows and are enabled by default. Select a notification to open the final answer in its chat.

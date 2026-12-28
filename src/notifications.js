@@ -29,8 +29,11 @@ $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, Con
 $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Microsoft.VisualStudioCode')
 if ($notifier.Setting -ne 'Enabled') { exit 1 }
 $xml = [Windows.Data.Xml.Dom.XmlDocument]::new()
-$xml.LoadXml('<toast activationType="protocol"><visual><binding template="ToastGeneric"><text/><text/></binding></visual></toast>')
-$xml.DocumentElement.SetAttribute('launch', $env:AI_CORE_TOAST_URI)
+$xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text/><text/></binding></visual></toast>')
+if ($env:AI_CORE_TOAST_URI) {
+    $xml.DocumentElement.SetAttribute('activationType', 'protocol')
+    $xml.DocumentElement.SetAttribute('launch', $env:AI_CORE_TOAST_URI)
+}
 $lines = $xml.GetElementsByTagName('text')
 $lines.Item(0).InnerText = $env:AI_CORE_TOAST_TITLE
 $lines.Item(1).InnerText = $env:AI_CORE_TOAST_BODY
@@ -38,13 +41,14 @@ $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
 $notifier.Show($toast)
 `;
 
-function showWindowsToast(provider, text, uri, run = require('node:child_process').execFile) {
+function showWindowsToast(title, text, uri, run = require('node:child_process').execFile) {
+    if (process.platform !== 'win32') return Promise.resolve(false);
     const executable = require('node:path').win32.join(process.env.SystemRoot || 'C:/Windows',
         'System32/WindowsPowerShell/v1.0/powershell.exe');
     return new Promise(resolve => {
         run(executable, ['-NoProfile', '-NonInteractive', '-Command', toastScript], {
             windowsHide: true, timeout: 8000,
-            env: { ...process.env, AI_CORE_TOAST_TITLE: 'AI-CORE · ' + provider, AI_CORE_TOAST_BODY: text, AI_CORE_TOAST_URI: uri },
+            env: { ...process.env, AI_CORE_TOAST_TITLE: title, AI_CORE_TOAST_BODY: text, AI_CORE_TOAST_URI: uri || '' },
         }, error => resolve(!error));
     });
 }

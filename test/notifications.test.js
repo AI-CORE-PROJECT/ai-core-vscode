@@ -17,20 +17,25 @@ test('only final results notify, including short background tasks', () => {
     }
 });
 
-test('native toast keeps text separate from the command and reports delivery failures', async () => {
+test('native toast keeps text separate from the command and reports delivery failures', { skip: process.platform !== 'win32' }, async () => {
     const text = 'Synthetic <example> & $value';
     const uri = 'vscode://example.test/result/1234';
-    const ok = await showWindowsToast('Example', text, uri, (exe, args, options, done) => {
+    const ok = await showWindowsToast('project-test', text, uri, (exe, args, options, done) => {
         assert.equal(options.env.AI_CORE_TOAST_URI, uri);
-        assert.ok(args.at(-1).includes('activationType="protocol"'));
+        assert.ok(args.at(-1).includes("SetAttribute('activationType', 'protocol')"));
         assert.ok(options.windowsHide);
         assert.equal(options.env.AI_CORE_TOAST_BODY, text);
         assert.ok(!args.join(' ').includes(text));
         done(null);
     });
     assert.ok(ok);
-    assert.equal(await showWindowsToast('Example', text, uri, (exe, args, options, done) => done(new Error())), false);
-    assert.equal(await showWindowsToast('Example', text, uri, (exe, args, options, done) => done({ killed: true })), false);
+    assert.ok(await showWindowsToast('project-test', text, undefined, (exe, args, options, done) => {
+        assert.equal(options.env.AI_CORE_TOAST_URI, '');
+        assert.equal(options.env.AI_CORE_TOAST_TITLE, 'project-test');
+        done(null);
+    }));
+    assert.equal(await showWindowsToast('project-test', text, uri, (exe, args, options, done) => done(new Error())), false);
+    assert.equal(await showWindowsToast('project-test', text, uri, (exe, args, options, done) => done({ killed: true })), false);
 });
 
 test('completion shows localized metrics without including conversation contents', () => {
