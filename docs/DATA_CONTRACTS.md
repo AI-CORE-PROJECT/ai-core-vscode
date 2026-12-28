@@ -21,7 +21,7 @@ The Webview and extension host exchange messages with a `type` discriminator thr
 
 | Location | Data |
 | --- | --- |
-| VS Code global state | `activeProvider` |
+| VS Code global state | `activeProvider` and `approvalDefaults` for Codex and Claude Code |
 | VS Code workspace state | `chatHistorySnapshot` stores the persistence setting and entries together. Older installations can load `chatHistoryEnabled` and `chatHistory`. |
 | Webview memory | Conversations, drafts, queued follow-ups, attached contents, transient tool details and per-conversation permission selections |
 | Provider CLI | Authentication, native sessions and provider-controlled retention |

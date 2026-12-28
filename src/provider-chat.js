@@ -44,6 +44,7 @@ class ClaudeChat {
             if (!Number.isFinite(window?.utilization) || window.utilization < 0) continue;
             const reset = window.resetsAt;
             this.quotaWindows.set(kind, {
+                kind: kind === 'five_hour' ? 'short' : 'long',
                 usedPercent: window.utilization * 100,
                 windowDurationMins: minutes,
                 resetsAt: Number.isFinite(reset) && reset > 0 ? (reset >= 1e12 ? reset / 1000 : reset) : null,
@@ -90,6 +91,7 @@ class ClaudeChat {
                 this.sessions.set(conversation, { id: message.session_id, cwd: session?.cwd ?? cwd });
             } else if (message.type === 'rate_limit_event') {
                 this.updateQuota(message.rate_limit_info);
+                this.publish({ type: 'quota-update' });
             } else if (message.type === 'stream_event') {
                 const event = message.event;
                 if (event?.delta?.stop_reason === 'max_tokens') truncated = true;
@@ -112,7 +114,8 @@ class ClaudeChat {
                     const detail = typeof block.content === 'string' ? block.content : Array.isArray(block.content)
                         ? block.content.filter(item => item.type === 'text').map(item => item.text).join('\n') : '';
                     this.publish({ type: 'activity', item: block.tool_use_id,
-                        status: block.is_error ? 'failed' : 'completed', detail: detail.slice(0, 24000) });
+                        status: block.is_error ? 'failed' : 'completed', detail: detail.slice(0, 24000),
+                        outputTruncated: detail.length > 24000 });
                 }
             } else if (message.type === 'result') {
                 result = message;
@@ -168,14 +171,21 @@ class ClaudeChat {
     }
 }
 
+const copilotApprovalFlags = new Map([
+    ['default', []],
+    ['assisted', ['--assisted-approval']],
+    ['allow-all', ['--allow-all']],
+]);
+
 class CopilotChat {
-    constructor(executable, cwd, publish, requestPermission) {
+    constructor(executable, cwd, publish, requestPermission, approvalMode = 'default') {
         this.publish = publish;
         this.requestPermission = requestPermission;
         this.sessions = new Map();
         this.pending = new Map();
         this.sequence = 0;
-        this.child = spawn(executable, ['--acp', '--stdio'], {
+        this.approvalMode = approvalMode;
+        this.child = spawn(executable, ['--acp', '--stdio', ...(copilotApprovalFlags.get(approvalMode) ?? [])], {
             cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
         });
         this.output = readMessages(this.child, message => this.receive(message));
@@ -236,9 +246,19 @@ class CopilotChat {
                 if (update.sessionUpdate === 'tool_call') this.turn.item = 'copilot-' + ++this.turn.sequence;
                 const kind = { execute: 'command', edit: 'file', delete: 'file', move: 'file', search: 'search', fetch: 'search' }[update.kind];
                 const changes = update.content?.filter(item => item.type === 'diff' && typeof item.path === 'string')
-                    .map(item => ({ path: item.path, oldText: item.oldText?.slice(0, 12000), newText: item.newText?.slice(0, 12000) }));
-                this.publish({ type: 'activity', item: update.toolCallId, kind, heading: kind ? update.title : undefined,
-                    label: update.title, status: update.status, changes: changes?.length ? changes : undefined });
+                    .map(item => ({
+                        path: item.path, oldText: item.oldText?.slice(0, 12000), newText: item.newText?.slice(0, 12000),
+                        truncated: (item.oldText?.length ?? 0) > 12000 || (item.newText?.length ?? 0) > 12000,
+                    }));
+                const heading = kind === 'command'
+                    ? (typeof update.rawInput?.command === 'string' ? update.rawInput.command : undefined)
+                    : kind ? update.title : undefined;
+                const text = update.content?.filter(item => item.type === 'content' && item.content?.type === 'text')
+                    .map(item => item.content.text).filter(value => typeof value === 'string').join('\n');
+                this.publish({ type: 'activity', item: update.toolCallId, kind, heading,
+                    label: update.title, status: update.status, changes: changes?.length ? changes : undefined,
+                    detail: text ? text.slice(0, 24000) : undefined,
+                    outputTruncated: text ? text.length > 24000 : undefined });
             } else if (update.sessionUpdate === 'config_option_update') {
                 const session = this.turn.session;
                 if (session) {
@@ -353,4 +373,4 @@ class CopilotChat {
     }
 }
 
-module.exports = { ClaudeChat, CopilotChat, claudeModes };
+module.exports = { ClaudeChat, CopilotChat, claudeModes, copilotApprovalFlags };

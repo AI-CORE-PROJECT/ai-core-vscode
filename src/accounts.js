@@ -67,14 +67,28 @@ async function readCodexAccount(executable) {
 
 async function readCodexUsage(executable) {
     const result = await requestCodexAccount(executable, 'account/rateLimits/read');
-    const limits = result?.rateLimits;
-    return [limits?.primary, limits?.secondary]
-        .filter(window => Number.isFinite(window?.usedPercent) && window.usedPercent >= 0)
-        .map(({ usedPercent, windowDurationMins, resetsAt }) => ({
-            usedPercent,
-            windowDurationMins: Number.isSafeInteger(windowDurationMins) && windowDurationMins > 0 ? windowDurationMins : null,
+    const limits = result?.rateLimitsByLimitId?.codex ?? result?.rateLimits;
+    return { windows: codexQuotaWindows(limits), recurringAllowed: result?.ordinaryUsageAllowed };
+}
+
+function codexQuotaWindows(limits) {
+    const windows = [limits?.primary, limits?.secondary].flatMap((window, index) => {
+        if (!Number.isFinite(window?.usedPercent) || window.usedPercent < 0) return [];
+        const { usedPercent, windowDurationMins, resetsAt } = window;
+        const duration = Number.isSafeInteger(windowDurationMins) && windowDurationMins > 0 ? windowDurationMins : null;
+        return [{
+            kind: (duration === null ? index === 0 : duration <= 1440) ? 'short' : 'long',
+            usedPercent, windowDurationMins: duration,
             resetsAt: Number.isSafeInteger(resetsAt) && resetsAt > 0 && resetsAt <= 8640000000000 ? resetsAt : null,
-        }));
+        }];
+    });
+    const credits = limits?.credits;
+    if (credits && typeof credits.hasCredits === 'boolean') windows.push({
+        kind: 'extra', unlimited: credits.unlimited === true, available: credits.hasCredits,
+        balance: typeof credits.balance === 'string' && /^\d+(?:\.\d+)?$/.test(credits.balance) ? Number(credits.balance) : null,
+        resetKind: 'cap',
+    });
+    return windows;
 }
 
 function readClaudeAccount(executable) {
@@ -160,28 +174,26 @@ async function readCopilotUsage(executable) {
         const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'account.getQuota', params: {} });
         child.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
     });
-    const labels = new Map([
-        ['premium_interactions', 'Interacciones prémium'], ['chat', 'Chat'], ['completions', 'Autocompletado'],
-    ]);
-    return Object.entries(result?.quotaSnapshots ?? {}).flatMap(([kind, snapshot]) => {
-        if (!snapshot) return [];
-        const { entitlementRequests, usedRequests, remainingPercentage, resetDate, unlimited, tokenBasedBilling } = snapshot;
-        const uncapped = unlimited === true || entitlementRequests === -1;
-        const hasCounts = Number.isFinite(usedRequests) && usedRequests >= 0 &&
-            (uncapped || (Number.isFinite(entitlementRequests) && entitlementRequests > 0));
-        if (!uncapped && !hasCounts && !Number.isFinite(remainingPercentage)) return [];
-        const label = kind === 'premium_interactions' && tokenBasedBilling ? 'Créditos de IA' :
-            (labels.get(kind) ?? kind);
-        return [{
-            label,
-            unlimited: uncapped,
-            usedPercent: hasCounts && !uncapped ? 100 * usedRequests / entitlementRequests :
-                Math.min(100, Math.max(0, 100 - remainingPercentage)),
-            used: hasCounts ? usedRequests : null,
-            limit: hasCounts && !uncapped ? entitlementRequests : null,
-            resetsAt: typeof resetDate === 'string' ? Date.parse(resetDate) / 1000 : null,
-        }];
-    });
+    const snapshots = result?.quotaSnapshots;
+    const premium = snapshots?.premium_interactions;
+    const category = premium ? 'premium_interactions' : 'chat';
+    const snapshot = snapshots?.[category];
+    if (!snapshot) return { windows: [] };
+    const { entitlementRequests, usedRequests, remainingPercentage, resetDate, unlimited, tokenBasedBilling } = snapshot;
+    const uncapped = unlimited === true || entitlementRequests === -1;
+    const hasCounts = Number.isFinite(usedRequests) && usedRequests >= 0 &&
+        (uncapped || (Number.isFinite(entitlementRequests) && entitlementRequests > 0));
+    if (!uncapped && !hasCounts && !Number.isFinite(remainingPercentage)) return { windows: [] };
+    return { windows: [{
+        kind: 'long',
+        label: category === 'chat' ? 'Chat' : tokenBasedBilling ? 'Cr\u00e9ditos de IA' : 'Interacciones pr\u00e9mium',
+        unit: tokenBasedBilling === true ? 'credits' : undefined,
+        unlimited: uncapped,
+        usedPercent: uncapped ? null : hasCounts ? 100 * usedRequests / entitlementRequests : 100 - remainingPercentage,
+        used: hasCounts ? usedRequests : null,
+        limit: hasCounts && !uncapped ? entitlementRequests : null,
+        resetsAt: typeof resetDate === 'string' ? Date.parse(resetDate) / 1000 : null,
+    }] };
 }
 
-module.exports = { readCodexAccount, readCodexUsage, readClaudeAccount, readCopilotAccount, readCopilotUsage };
+module.exports = { codexQuotaWindows, readCodexAccount, readCodexUsage, readClaudeAccount, readCopilotAccount, readCopilotUsage };

@@ -21,7 +21,7 @@
     }
   },
   "scripts": {
-    "check": "node --check src/extension.js && node --check src/accounts.js && node --check media/chat.js && node --check src/codex-chat.js && node --check src/provider-chat.js",
+    "check": "node --check src/extension.js && node --check src/accounts.js && node --check media/chat.js && node --check src/codex-chat.js && node --check src/provider-chat.js && node --check src/turn-review.js",
     "test": "node --test"
   },
   "contributes": {
@@ -29,7 +29,7 @@
       "activitybar": [
         {
           "id": "ai-core",
-          "title": "AI-CORE",
+          "title": "AI-CORE CHAT",
           "icon": "media/ai-core.svg"
         }
       ]
@@ -38,7 +38,7 @@
       "ai-core": [
         {
           "id": "ai-core.chat",
-          "name": "Chat",
+          "name": "AI-CORE CHAT",
           "type": "webview"
         }
       ]

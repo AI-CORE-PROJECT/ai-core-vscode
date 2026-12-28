@@ -7,16 +7,50 @@ const { extname, isAbsolute, join, relative, resolve, sep } = require('node:path
 const { fileURLToPath } = require('node:url');
 const { randomBytes } = require('node:crypto');
 const { CodexChat, permissionModes } = require('./codex-chat');
-const { readCodexAccount, readCodexUsage, readClaudeAccount, readCopilotAccount, readCopilotUsage } = require('./accounts');
-const { ClaudeChat, CopilotChat, claudeModes } = require('./provider-chat');
+const { codexQuotaWindows, readCodexAccount, readCodexUsage, readClaudeAccount, readCopilotAccount, readCopilotUsage } = require('./accounts');
+const { ClaudeChat, CopilotChat, claudeModes, copilotApprovalFlags } = require('./provider-chat');
+const { registerTurnReview } = require('./turn-review');
 
 const imageData = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 const providers = {
     codex: { name: 'Codex', company: 'OpenAI', executable: 'codex', login: ['login'], logout: ['logout'], read: readCodexAccount, readQuota: readCodexUsage },
     claude: { name: 'Claude Code', company: 'Anthropic', executable: 'claude', login: ['auth', 'login'], logout: ['auth', 'logout'], read: readClaudeAccount },
-    copilot: { name: 'GitHub Copilot', company: 'GitHub', executable: 'copilot', login: ['login'], logout: ['auth', 'logout'], account: [], read: readCopilotAccount, readQuota: readCopilotUsage },
+    copilot: { name: 'GitHub Copilot', company: 'GitHub', executable: 'copilot', login: ['login'], logout: [], account: [], read: readCopilotAccount, readQuota: readCopilotUsage },
 };
+
+const accountPages = {
+    codex: {
+        account: 'https://chatgpt.com/#settings/Account',
+        plan: 'https://chatgpt.com/pricing/',
+        credits: 'https://chatgpt.com/settings/usage',
+    },
+    claude: {
+        account: 'https://claude.ai/settings/account',
+        plan: 'https://claude.ai/settings/billing',
+        credits: 'https://claude.ai/settings/usage',
+    },
+    copilot: {
+        account: 'https://github.com/settings/copilot/features',
+        plan: 'https://github.com/settings/billing',
+        credits: 'https://github.com/settings/billing/budgets',
+    },
+};
+
+const apiAccountPages = {
+    codex: {
+        account: 'https://platform.openai.com/settings/organization/general',
+        credits: 'https://platform.openai.com/settings/organization/billing/overview',
+    },
+    claude: {
+        account: 'https://platform.claude.com/',
+        credits: 'https://platform.claude.com/spending/billing',
+    },
+};
+
+function usesApiBilling(id, profile) {
+    return Object.hasOwn(apiAccountPages, id) && /^(?:api[_-]?key|console)$/i.test(profile?.method ?? '');
+}
 
 function executableFor(id) {
     const suffix = process.platform === 'win32' ? '.exe' : '';
@@ -44,7 +78,7 @@ function workspaceDirectory() {
 
 function fileLink(target) {
     if (typeof target !== 'string' || target.length > 4096 || /[\x00-\x1f]/.test(target)) return;
-    const location = /(?::(\d+)(?::(\d+))?|#L(\d+))$/i.exec(target);
+    const location = /(?::L?(\d+)(?::(\d+))?|#L(\d+))$/i.exec(target);
     let path = location ? target.slice(0, location.index) : target;
     if (/^file:\/\/\/[^/]/i.test(path)) path = fileURLToPath(path);
     else path = decodeURIComponent(path);
@@ -192,15 +226,28 @@ function readBounded(value, limit) {
     return typeof value === 'string' ? value.replace(/\0/g, '').slice(0, limit) : '';
 }
 
+function approvalDefaults(value) {
+    return {
+        codex: typeof value?.codex === 'string' && Object.hasOwn(permissionModes, value.codex)
+            ? value.codex : 'manual',
+        claude: claudeModes.has(value?.claude) ? value.claude : 'default',
+        copilot: copilotApprovalFlags.has(value?.copilot) ? value.copilot : 'default',
+    };
+}
+
 function activate(context) {
+    const reviewTurnFiles = registerTurnReview(vscode, context, openFileLink);
     let selected = context.globalState.get('activeProvider', 'codex');
     if (!Object.hasOwn(providers, selected)) selected = 'codex';
-    let accountTerminal;
+    const accountTerminals = new Map();
     context.subscriptions.push(
         vscode.window.onDidCloseTerminal(terminal => {
-            if (accountTerminal?.terminal !== terminal) return;
-            accountTerminal.refresh();
-            accountTerminal = undefined;
+            for (const [id, session] of accountTerminals) {
+                if (session.terminal !== terminal) continue;
+                accountTerminals.delete(id);
+                void session.refresh();
+                break;
+            }
         }),
         vscode.window.registerWebviewViewProvider('ai-core.chat', {
             resolveWebviewView(view) {
@@ -211,20 +258,55 @@ function activate(context) {
                 const logo = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'ai-core.svg'));
                 view.webview.options = { enableScripts: true, localResourceRoots: [media] };
 
-                let revision = 0;
+                const revisions = new Map();
+                const profiles = new Map();
                 let disposed = false;
-                let profile;
-                let quotaCheck;
+                const quotaChecks = new Map();
+                const quotaSnapshots = new Map();
                 let activeTurn;
+                let revertingFiles = false;
+                let requestedTurnDirectory;
+                let completionTimer;
                 let historyWrites = Promise.resolve();
                 let storedCodexThreads = new Map();
                 const chats = new Map();
                 const publish = event => {
                     if (!disposed) void view.webview.postMessage(event);
                 };
+                const fileWatcher = vscode.workspace.createFileSystemWatcher('**/*');
+                function changeKey(directory, path) {
+                    const key = resolve(directory, path).replace(/\\/g, '/');
+                    return process.platform === 'win32' ? key.toLowerCase() : key;
+                }
+                function displayChangePath(directory, path) {
+                    const uri = vscode.Uri.file(resolve(directory, path));
+                    return vscode.workspace.getWorkspaceFolder(uri) ? vscode.workspace.asRelativePath(uri) : path;
+                }
+                async function reportObservedChange(uri, operation) {
+                    const turn = activeTurn;
+                    if (!turn || disposed || uri.scheme !== 'file' || !vscode.workspace.getWorkspaceFolder(uri) ||
+                        /(?:^|[\\/])(?:\.git|node_modules)(?:[\\/]|$)/i.test(uri.fsPath)) return;
+                    if (operation !== 'delete' && !(await stat(uri.fsPath).catch(() => undefined))?.isFile()) return;
+                    if (disposed || activeTurn !== turn) return;
+                    const key = changeKey(turn.directory, uri.fsPath);
+                    if (turn.observed.size >= 1000 && !turn.observed.has(key)) return;
+                    const previous = turn.observed.get(key);
+                    if (previous === 'add' && operation === 'update') operation = 'add';
+                    turn.observed.set(key, operation);
+                    publish({
+                        type: 'activity', item: 'observed:' + key, kind: 'file', status: 'completed',
+                        label: 'Cambio observado en el espacio de trabajo',
+                        changes: [{ path: uri.fsPath, displayPath: vscode.workspace.asRelativePath(uri), key, operation, observed: true }],
+                    });
+                }
+                const fileEvents = [
+                    fileWatcher.onDidCreate(uri => reportObservedChange(uri, 'add')),
+                    fileWatcher.onDidChange(uri => reportObservedChange(uri, 'update')),
+                    fileWatcher.onDidDelete(uri => reportObservedChange(uri, 'delete')),
+                ];
                 function finishTurn(id, event) {
                     if (!activeTurn) return event;
-                    const durationMs = Date.now() - activeTurn.startedAt;
+                    const durationMs = event.durationMs ?? Date.now() - activeTurn.startedAt;
                     activeTurn = undefined;
                     const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'always');
                     if (mode === 'always' || (mode === 'background' && durationMs >= 15000 && !vscode.window.state.focused)) {
@@ -237,13 +319,59 @@ function activate(context) {
                 }
                 function currentChat(id = selected) {
                     let chat = chats.get(id);
-                    if (chat && !chat.closed) return chat;
+                    const copilotApproval = id === 'copilot' ? approvalDefaults(context.globalState.get('approvalDefaults')).copilot : undefined;
+                    if (chat && !chat.closed) {
+                        if (id !== 'copilot' || chat.active || chat.approvalMode === copilotApproval) return chat;
+                        chat.dispose();
+                    }
                     const executable = executableFor(id);
                     const cwd = workspaceDirectory();
                     const notify = event => {
                         if (selected !== id) return;
-                        if (event.type === 'sent') activeTurn = { startedAt: Date.now(), approvals: 0 };
-                        if (event.type === 'done') event = finishTurn(id, event);
+                        if (event.type === 'quota-update') {
+                            if (!ready(id) || profiles.get(id)?.method === 'apiKey') return;
+                            if (id === 'claude') {
+                                const windows = chats.get(id)?.readQuota() ?? [];
+                                quotaChecks.delete(id);
+                                publishQuota(id, { status: windows.length ? 'ready' : 'unavailable', windows });
+                            } else if (id === 'codex' && (!event.limits.limitId || event.limits.limitId === 'codex')) {
+                                const updates = codexQuotaWindows(event.limits);
+                                if (!updates.length) return;
+                                const previous = quotaSnapshots.get(id);
+                                const windows = new Map((previous?.windows ?? []).map(row => [row.kind, row]));
+                                for (const row of updates) {
+                                    const old = windows.get(row.kind);
+                                    windows.set(row.kind, row.kind === 'extra' && row.available === old?.available
+                                        ? { ...row, balance: row.balance ?? old.balance } : row);
+                                }
+                                quotaChecks.delete(id);
+                                publishQuota(id, { ...previous, status: 'ready', windows: [...windows.values()] });
+                            }
+                            return;
+                        }
+                        if (event.type === 'sent') activeTurn = {
+                            startedAt: Date.now(), approvals: 0, observed: new Map(),
+                            directory: requestedTurnDirectory ?? cwd,
+                        };
+                        if (event.type === 'done' && activeTurn) {
+                            if (completionTimer !== undefined) return;
+                            const completedTurn = activeTurn;
+                            const finishedAt = Date.now();
+                            completionTimer = setTimeout(() => {
+                                completionTimer = undefined;
+                                if (disposed || activeTurn !== completedTurn) return;
+                                publish(finishTurn(id, { ...event, durationMs: finishedAt - completedTurn.startedAt }));
+                                void refreshQuota();
+                            }, 350);
+                            return;
+                        }
+                        if (activeTurn && Array.isArray(event.changes)) event = {
+                            ...event, changes: event.changes.map(change => ({
+                                ...change, key: changeKey(activeTurn.directory, change.path),
+                                displayPath: displayChangePath(activeTurn.directory, change.path),
+                                resolvedPath: resolve(activeTurn.directory, change.path),
+                            })),
+                        };
                         publish(event);
                         if (event.type === 'done') void refreshQuota();
                     };
@@ -252,7 +380,13 @@ function activate(context) {
                         const key = kind(...args);
                         if (!turn || !key) return handler(...args);
                         turn.approvals++;
-                        publish({ type: 'turn-waiting', waiting: true, kind: key });
+                        const request = typeof args[0] === 'string' ? args[1] : args[0];
+                        const item = request?.itemId ?? request?.toolCall?.toolCallId ?? request?.tool_use_id;
+                        publish({
+                            type: 'turn-waiting', waiting: true, kind: key, item,
+                            scope: [request?.reason, request?.cwd, request?.networkApprovalContext?.host]
+                                .filter(value => typeof value === 'string').join('\n').slice(0, 4000),
+                        });
                         try {
                             return await handler(...args);
                         } finally {
@@ -262,75 +396,98 @@ function activate(context) {
                     if (id === 'codex') chat = new CodexChat(executable, cwd, notify, trackApproval(askCodexUser, method =>
                         method === 'item/tool/requestUserInput' ? 'input' : method.endsWith('/requestApproval') ? 'approval' : null));
                     else if (id === 'claude') chat = new ClaudeChat(executable, notify, trackApproval(approveClaudeTool));
-                    else chat = new CopilotChat(executable, cwd, notify, trackApproval(approveCopilotTool));
+                    else chat = new CopilotChat(executable, cwd, notify, trackApproval(approveCopilotTool), copilotApproval);
                     chats.set(id, chat);
                     return chat;
                 }
-                const ready = () => profile?.status === 'connected' || (selected === 'copilot' && profile?.status === 'manual');
+                const ready = (id = selected) => profiles.get(id)?.status === 'connected' ||
+                    (id === 'copilot' && profiles.get(id)?.status === 'manual');
 
                 async function readQuota(id) {
+                    const profile = profiles.get(id);
                     if (profile?.status === 'signedOut') return { status: 'signedOut', windows: [] };
-                    if (!ready() || profile?.method === 'apiKey') return { status: 'unavailable', windows: [] };
+                    if (!ready(id) || profile?.method === 'apiKey') return { status: 'unavailable', windows: [] };
                     try {
-                        const windows = id === 'claude' ? (chats.get(id)?.readQuota() ?? []) :
+                        const quota = id === 'claude' ? { windows: chats.get(id)?.readQuota() ?? [] } :
                             await providers[id].readQuota(executableFor(id));
-                        return { status: windows.length ? 'ready' : 'unavailable', windows };
+                        return { ...quota, status: quota.windows.length ? 'ready' : 'unavailable' };
                     } catch {
                         return { status: 'error', windows: [] };
                     }
                 }
 
-                async function refreshQuota(requestId) {
-                    if (disposed) return;
-                    const id = selected;
-                    const current = revision;
-                    if (quotaCheck?.revision !== current || quotaCheck.id !== id) {
-                        quotaCheck = { revision: current, id, result: readQuota(id) };
+                async function refreshQuota(id = selected) {
+                    if (disposed || !profiles.has(id)) return;
+                    const revision = revisions.get(id);
+                    let check = quotaChecks.get(id);
+                    if (!check || check.revision !== revision) {
+                        check = { revision, result: readQuota(id) };
+                        quotaChecks.set(id, check);
                     }
-                    const check = quotaCheck;
                     const result = await check.result;
-                    if (quotaCheck === check) quotaCheck = undefined;
-                    if (disposed) return;
-                    const stale = current !== revision || id !== selected;
-                    if (!stale) publish({ type: 'quota-indicator', windows: result.windows });
-                    if (requestId !== undefined) publish({
-                        type: 'account-quota', requestId, name: providers[selected].name,
-                        status: stale ? 'unavailable' : result.status, windows: stale ? [] : result.windows,
-                        claudeNativeUsage: !stale && id === 'claude' && profile?.status === 'connected',
+                    if (disposed || revisions.get(id) !== revision || quotaChecks.get(id) !== check) return;
+                    quotaChecks.delete(id);
+                    publishQuota(id, result);
+                }
+
+                function publishQuota(id, result) {
+                    if (result.status === 'ready') quotaSnapshots.set(id, result);
+                    if (result.status === 'error' && quotaSnapshots.has(id)) {
+                        result = { ...quotaSnapshots.get(id), status: 'error' };
+                    }
+                    publish({
+                        type: 'account-quota', provider: id, active: id === selected, name: providers[id].name, ...result,
+                        claudeNativeUsage: id === 'claude' && profiles.get(id)?.status === 'connected',
                     });
                 }
 
-                async function refresh() {
+                const quotaPoll = setInterval(() => {
+                    if (view.visible && selected !== 'claude' && ready() && !accountTerminals.has(selected)) {
+                        void refreshQuota();
+                    }
+                }, 30000);
+
+                async function refresh(id = selected, preview = false) {
                     if (disposed) return;
-                    const current = ++revision;
-                    const id = selected;
+                    const revision = (revisions.get(id) ?? 0) + 1;
+                    revisions.set(id, revision);
                     const provider = providers[id];
                     const state = { provider: id, name: provider.name, company: provider.company };
-                    profile = undefined;
-                    await view.webview.postMessage({ ...state, status: 'loading' });
-                    let nextProfile;
+                    const updateProfile = profile => publish({ ...state, ...profile, apiBilling: usesApiBilling(id, profile),
+                        type: !preview && id === selected ? 'account-profile' : 'account-preview' });
+                    if (!preview) {
+                        profiles.delete(id);
+                        quotaSnapshots.delete(id);
+                    }
+                    updateProfile({ status: 'loading' });
+                    let profile;
                     try {
-                        nextProfile = provider.read
-                            ? await provider.read(executableFor(id))
-                            : { status: 'manual' };
+                        profile = provider.read ? await provider.read(executableFor(id)) : { status: 'manual' };
                     } catch (error) {
-                        nextProfile = { status: error.code === 'ENOENT' ? 'missing' : 'error' };
+                        profile = { status: error.code === 'ENOENT' ? 'missing' : 'error' };
                     }
-                    if (!disposed && current === revision) {
-                        profile = nextProfile;
-                        await view.webview.postMessage({ ...state, ...profile });
-                        if (current === revision) void refreshQuota();
-                    }
+                    if (disposed || revisions.get(id) !== revision) return;
+                    profiles.set(id, profile);
+                    updateProfile(profile);
+                    void refreshQuota(id);
                 }
 
                 const messages = view.webview.onDidReceiveMessage(async message => {
                     const chat = chats.get(selected);
                     if (message?.type === 'select' && Object.hasOwn(providers, message.provider)) {
-                        if (chat?.active) return;
+                        if (activeTurn || chat?.active) return;
                         selected = message.provider;
-                        profile = undefined;
                         await context.globalState.update('activeProvider', selected);
                         await refresh();
+                    } else if (message?.type === 'approval-settings') {
+                        publish({ type: 'approval-settings', defaults: approvalDefaults(context.globalState.get('approvalDefaults')) });
+                    } else if (message?.type === 'save-approval-settings') {
+                        try {
+                            await context.globalState.update('approvalDefaults', approvalDefaults(message.defaults));
+                        } catch {
+                            void vscode.window.showErrorMessage('No se pudieron guardar los permisos predeterminados de AI-CORE.');
+                        }
+                        publish({ type: 'approval-settings', defaults: approvalDefaults(context.globalState.get('approvalDefaults')) });
                     } else if (message?.type === 'notification-settings') {
                         const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'always');
                         publish({ type: 'notification-settings', mode });
@@ -340,9 +497,23 @@ function activate(context) {
                         } catch {
                             void vscode.window.showErrorMessage('No se pudo guardar la preferencia de notificaciones de AI-CORE.');
                         }
-                    } else if (message?.type === 'account-quota' && Number.isSafeInteger(message.requestId)) {
-                        await refreshQuota(message.requestId);
-                    } else if (message?.type === 'claude-native-usage' && selected === 'claude' && profile?.status === 'connected') {
+                    } else if (message?.type === 'account-quota') {
+                        await refreshQuota();
+                    } else if (message?.type === 'open-account-page') {
+                        const { provider: id, page } = message;
+                        if (!Object.hasOwn(accountPages, id)) return;
+                        const pages = usesApiBilling(id, profiles.get(id)) ? apiAccountPages[id] : accountPages[id];
+                        if (!Object.hasOwn(pages, page)) return;
+                        try {
+                            if (await vscode.env.openExternal(vscode.Uri.parse(pages[page]))) return;
+                        } catch {
+                            // Report handlers that reject the browser request.
+                        }
+                        void vscode.window.showErrorMessage('No se pudo abrir la p\u00e1gina de la cuenta en el navegador.');
+                    } else if (message?.type === 'account-preview' && Object.hasOwn(providers, message.provider)) {
+                        if (message.provider === selected) return;
+                        await refresh(message.provider, true);
+                    } else if (message?.type === 'claude-native-usage' && message.provider === 'claude' && profiles.get('claude')?.status === 'connected') {
                         const terminal = vscode.window.createTerminal({
                             name: 'AI-CORE - Uso de Claude Code', shellPath: executableFor('claude'), cwd: homedir(),
                         });
@@ -350,8 +521,12 @@ function activate(context) {
                         void vscode.window.showInformationMessage('Escribe /usage en Claude Code para consultar la cuota.');
                     } else if (message?.type === 'send') {
                         if (chat?.active) return;
-                        if (!ready() || accountTerminal?.provider === selected) {
-                            publish({ type: 'done', error: 'Conecta el proveedor desde Perfil y termina la acci\u00f3n de cuenta abierta.' });
+                        if (revertingFiles) {
+                            publish({ type: 'done', error: 'Espera a que termine la confirmación de la reversión.' });
+                            return;
+                        }
+                        if (!ready() || accountTerminals.has(selected)) {
+                            publish({ type: 'done', error: 'Conecta el proveedor desde Ajustes y termina la acci\u00f3n de cuenta abierta.' });
                             return;
                         }
                         if (message.storedThreadId !== undefined &&
@@ -370,7 +545,7 @@ function activate(context) {
                             publish({ type: 'done', error: 'Check the message and attached images, then try again.' });
                             return;
                         }
-                        const permissionMode = message.permissionMode || (selected === 'claude' ? 'default' : 'manual');
+                        const permissionMode = message.permissionMode ?? approvalDefaults(context.globalState.get('approvalDefaults'))[selected];
                         if (!vscode.workspace.isTrusted ||
                             (selected === 'codex' && !Object.hasOwn(permissionModes, permissionMode)) ||
                             (selected === 'claude' && !claudeModes.has(permissionMode))) {
@@ -378,12 +553,16 @@ function activate(context) {
                             return;
                         }
                         try {
+                            requestedTurnDirectory = (selected === 'codex' && storedCodexThreads.get(message.storedThreadId)) ||
+                                workspaceDirectory();
                             await currentChat().send(
-                                text, images, message.conversation, message.model, message.effort, (selected === 'codex' && storedCodexThreads.get(message.storedThreadId)) || workspaceDirectory(),
+                                text, images, message.conversation, message.model, message.effort, requestedTurnDirectory,
                                 permissionMode, attachedContext, prior, instructions,
                                 selected === 'codex' && storedCodexThreads.has(message.storedThreadId) ? message.storedThreadId : undefined,
                             );
                         } catch {
+                            clearTimeout(completionTimer);
+                            completionTimer = undefined;
                             const event = finishTurn(selected, { type: 'done', error: 'El proceso del proveedor no pudo completar la solicitud.' });
                             publish(event);
                             chats.get(selected)?.dispose();
@@ -392,12 +571,39 @@ function activate(context) {
                         if (!vscode.workspace.isTrusted || typeof message.id !== 'string' || message.id.length > 80) return;
                         const url = await imagePreview(message.target).catch(() => undefined);
                         publish({ type: 'image-preview', id: message.id, url });
+                    } else if (message?.type === 'turn-file-review') {
+                        const reverting = ['revert', 'file-revert'].includes(message.action);
+                        const { reviewId, path } = message;
+                        const respond = result => publish({ type: 'turn-file-review-result', reviewId, path,
+                            action: message.action, ...result });
+                        if (reverting && (activeTurn || chat?.active || revertingFiles)) {
+                            respond({ error: 'Revertir no est\u00e1 disponible mientras hay otro cambio en curso.' });
+                            return;
+                        }
+                        if (reverting) revertingFiles = true;
+                        try {
+                            const paths = await reviewTurnFiles(message, () =>
+                                !disposed && !activeTurn && !chats.get(selected)?.active && vscode.workspace.isTrusted);
+                            if (reverting) respond({ paths });
+                            else if (message.action === 'file-copy-path') respond({ notice: 'Ruta copiada.' });
+                            else if (message.action === 'file-copy-patch') respond({ notice: 'Parche copiado.' });
+                        } catch {
+                            respond({ error: reverting
+                                ? 'No se pudo revertir. Comprueba si el archivo cambi\u00f3 despu\u00e9s del turno.'
+                                : message.action === 'file-open' ? 'No se encontr\u00f3 el archivo en el espacio de trabajo.' :
+                                    message.action?.startsWith?.('file-copy-') ? 'No se pudo copiar al portapapeles.' :
+                                        'No se pudo abrir la revisi\u00f3n de cambios.' });
+                        } finally {
+                            if (reverting) revertingFiles = false;
+                        }
                     } else if (message?.type === 'open-file-link') {
                         if (!vscode.workspace.isTrusted) return;
                         try {
                             await openFileLink(message.target);
                         } catch {
-                            publish({ type: 'notice', text: 'No se pudo abrir el archivo enlazado.' });
+                            if (typeof message.target !== 'string' || message.target.length > 4096) return;
+                            const action = await vscode.window.showWarningMessage('No se pudo abrir el archivo enlazado.', 'Copiar ruta');
+                            if (action === 'Copiar ruta') await vscode.env.clipboard.writeText(message.target);
                         }
                     } else if (message?.type === 'models' && ready()) {
                         const id = selected;
@@ -464,13 +670,11 @@ function activate(context) {
                                 validateInput: value => value.trim() && value.length <= 80 ? undefined : 'Escribe entre 1 y 80 caracteres.',
                             });
                             if (title?.trim()) publish({ type: 'history-action', action: 'rename', id: message.id, title: title.trim() });
-                        } else if (['delete', 'delete-message'].includes(message.action)) {
-                            const question = message.action === 'delete'
-                                ? '\u00bfBorrar la conversaci\u00f3n del historial de AI-CORE?'
-                                : '\u00bfBorrar este mensaje del historial de AI-CORE?';
+                        } else if (message.action === 'delete') {
+                            const question = '\u00bfBorrar la conversaci\u00f3n del historial de AI-CORE?';
                             const answer = await vscode.window.showWarningMessage(question, { modal: true }, 'Borrar');
                             if (answer === 'Borrar') publish({
-                                type: 'history-action', action: message.action, id: message.id, messageId: message.messageId,
+                                type: 'history-action', action: 'delete', id: message.id,
                             });
                         }
                     } else if (message?.type === 'open-tab-context' && typeof message.conversation === 'string') {
@@ -541,36 +745,48 @@ function activate(context) {
                     } else if (message?.type === 'stop') {
                         await chat?.interrupt();
                     } else if (message?.type === 'refresh') {
-                        await refresh();
+                        if (message.provider === undefined || Object.hasOwn(providers, message.provider)) {
+                            await refresh(message.provider ?? selected);
+                        }
                     } else if (message?.type === 'keybindings') {
                         await vscode.commands.executeCommand('workbench.action.openGlobalKeybindings');
                     } else if (['login', 'logout', 'account'].includes(message?.type)) {
-                        if (chat?.active || message.provider !== selected) return;
-                        const provider = providers[selected];
+                        const id = message.provider;
+                        if (!Object.hasOwn(providers, id) || (id === selected && (activeTurn || chat?.active))) return;
+                        const provider = providers[id];
                         const args = provider[message.type];
-                        if (!args || (message.type === 'logout' && !['connected', 'manual'].includes(profile?.status))) return;
-                        if (accountTerminal) {
-                            accountTerminal.terminal.show();
+                        const status = profiles.get(id)?.status;
+                        if (!args || !status || status === 'missing' ||
+                            (message.type === 'logout' && !['connected', 'manual'].includes(status))) return;
+                        const session = accountTerminals.get(id);
+                        if (session) {
+                            session.terminal.show();
                             return;
                         }
-                        chat?.dispose();
-                        chats.delete(selected);
+                        chats.get(id)?.dispose();
+                        chats.delete(id);
                         const terminal = vscode.window.createTerminal({
                             name: 'AI-CORE - ' + provider.name,
-                            shellPath: executableFor(selected),
+                            shellPath: executableFor(id),
                             shellArgs: args,
                             cwd: homedir(),
                         });
-                        accountTerminal = { terminal, provider: selected, refresh };
+                        accountTerminals.set(id, { terminal, refresh: () => refresh(id) });
                         terminal.show();
-                        if (message.type === 'account') {
-                            void vscode.window.showInformationMessage('Usa /user en Copilot CLI para consultar o cambiar la cuenta.');
+                        if (id === 'copilot' && message.type !== 'login') {
+                            void vscode.window.showInformationMessage(message.type === 'logout'
+                                ? 'Usa /logout en Copilot CLI para cerrar sesi\u00f3n.'
+                                : 'Usa /user en Copilot CLI para consultar o cambiar la cuenta.');
                         }
                     }
                 });
-                view.webview.html = render(css, script, logo, nonce, view.webview.cspSource);
+                view.webview.html = render(css, script, logo, nonce, view.webview.cspSource, selected);
                 view.onDidDispose(() => {
                     disposed = true;
+                    clearTimeout(completionTimer);
+                    clearInterval(quotaPoll);
+                    for (const event of fileEvents) event.dispose();
+                    fileWatcher.dispose();
                     for (const chat of chats.values()) chat.dispose();
                     messages.dispose();
                 });
@@ -579,34 +795,60 @@ function activate(context) {
     );
 }
 
-function render(css, script, logo, nonce, source) {
+function render(css, script, logo, nonce, source, providerId) {
     const icon = name => `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"/></svg>`;
     return `<!doctype html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${source}; img-src data: ${source}; script-src 'nonce-${nonce}'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${source} 'nonce-${nonce}'; img-src data: ${source}; script-src 'nonce-${nonce}'">
+    <style nonce="${nonce}">
+        #startup {
+            position: fixed;
+            inset: 0;
+            display: grid;
+            place-content: center;
+            justify-items: center;
+            gap: 12px;
+            color: var(--vscode-descriptionForeground, CanvasText);
+            background: var(--vscode-sideBar-background, Canvas);
+            font: 12px var(--vscode-font-family, system-ui, sans-serif);
+        }
+    </style>
     <link rel="stylesheet" href="${css}">
     <title>AI-CORE Chat</title>
 </head>
-<body>
+<body class="starting">
+    <div id="startup">
+        <img src="${logo}" width="44" height="44" alt="">
+        <span role="status">Cargando conversaciones…</span>
+        <button type="button" id="startup-continue" hidden>Continuar en segundo plano</button>
+    </div>
+    <div id="chat-layout" hidden>
     <svg class="icon-library" aria-hidden="true">
         <symbol id="icon-compose" viewBox="0 0 24 24"><path d="M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="m10 14 1-4L19 2l3 3-8 8z"/></symbol>
         <symbol id="icon-settings" viewBox="0 0 24 24"><path d="m10 3-.8 2.4-2 .9-2.4-.7-2 3.4 1.8 1.8v2.4l-1.8 1.8 2 3.4 2.4-.7 2 .9.8 2.4h4l.8-2.4 2-.9 2.4.7 2-3.4-1.8-1.8v-2.4l1.8-1.8-2-3.4-2.4.7-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></symbol>
         <symbol id="icon-profile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="9" r="3"/><path d="M5.5 18c1-5 12-5 13 0"/></symbol>
         <symbol id="icon-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6 9h1m4.5 0h1M17 9h1M6 13h1m4.5 0h1m4.5 0h1M8 16h8"/></symbol>
         <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5m5-.3a8 8 0 1 0 .1 4.7"/></symbol>
+        <symbol id="icon-provider-codex" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M20 12C20 7.58172 16.4183 4 12 4C7.58172 4 4 7.58172 4 12C4 16.4183 7.58172 20 12 20C16.4183 20 20 16.4183 20 12ZM16 13.5C16.5523 13.5 17 13.9477 17 14.5C17 15.0523 16.5523 15.5 16 15.5H13C12.4477 15.5 12 15.0523 12 14.5C12 13.9477 12.4477 13.5 13 13.5H16ZM7.98535 8.64258C8.42937 8.37617 8.99745 8.49427 9.30078 8.90039L9.35742 8.98535L10.8574 11.4854L10.9199 11.6074C11.0269 11.858 11.0269 12.142 10.9199 12.3926L10.8574 12.5146L9.35742 15.0146C9.07324 15.4881 8.45888 15.6415 7.98535 15.3574C7.51188 15.0732 7.35846 14.4589 7.64258 13.9854L8.83301 12L7.64258 10.0146L7.59473 9.92383C7.37931 9.46516 7.54152 8.90898 7.98535 8.64258ZM22 12C22 17.5228 17.5228 22 12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12Z"/></symbol>
+        <symbol id="icon-provider-claude" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></symbol>
+        <symbol id="icon-provider-copilot" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" d="M7.06 9.66001V11.07C7.06 11.46 6.75 11.77 6.36 11.77C5.97 11.77 5.66 11.46 5.66 11.07V9.66001C5.66 9.27001 5.97 8.96001 6.36 8.96001C6.75 8.96001 7.06 9.27001 7.06 9.66001ZM9.64 8.96001C9.25 8.96001 8.94 9.27001 8.94 9.66001V11.07C8.94 11.46 9.25 11.77 9.64 11.77C10.03 11.77 10.34 11.46 10.34 11.07V9.66001C10.34 9.27001 10.03 8.96001 9.64 8.96001ZM15.5 9.27001V11.03C15.5 11.75 12.36 14.59 8 14.59C3.64 14.59 0.62 11.85 0.5 11.06V9.23001C0.58 8.64001 1.13 7.65001 1.99 7.29001C2 7.22001 2.01 7.16001 2.02 7.08001C2.05 6.91001 2.08 6.72001 2.14 6.51001C1.95 6.03001 1.9 5.49001 1.9 4.96001C1.9 4.14001 2.02 3.30001 2.55 2.63001C3.09 1.94001 3.95 1.58001 5.1 1.45001C6.23 1.32001 7.22 1.48001 7.86 2.17001C7.91 2.22001 7.95 2.27001 7.99 2.32001C8.03 2.27001 8.08 2.21001 8.12 2.17001C8.76 1.48001 9.75 1.33001 10.88 1.45001C12.03 1.58001 12.89 1.95001 13.43 2.63001C13.96 3.30001 14.08 4.14001 14.08 4.96001C14.08 5.50001 14.03 6.04001 13.84 6.51001C13.9 6.72001 13.93 6.91001 13.96 7.08001C13.97 7.15001 13.98 7.22001 13.99 7.29001C14.86 7.65001 15.42 8.67001 15.48 9.25001L15.5 9.27001ZM3.31 4.97001C3.31 5.71001 3.43 6.07001 3.6 6.26001C3.75 6.43001 4.09 6.62001 4.95 6.62001C5.75 6.62001 6.21 6.40001 6.49 6.11001C6.79 5.81001 6.98 5.33001 7.07 4.65001C7.18 3.77001 7.04 3.34001 6.84 3.14001C6.66 2.95001 6.24 2.75001 5.26 2.86001C4.3 2.97001 3.87 3.24001 3.65 3.52001C3.42 3.81001 3.3 4.26001 3.3 4.98001L3.31 4.97001ZM12.69 7.85001L12.67 7.74001C12.21 7.94001 11.66 8.01001 11.05 8.01001C9.98 8.01001 9.12 7.70001 8.51 7.08001C8.31 6.87001 8.14 6.64001 8 6.38001C7.86 6.63001 7.69 6.87001 7.49 7.08001C6.88 7.70001 6.02 8.01001 4.95 8.01001C4.34 8.01001 3.79 7.93001 3.33 7.74001L3.31 7.85001V11.84C3.7 12.14 5.86 13.18 8 13.18C10.14 13.18 12.3 12.14 12.69 11.84V7.85001ZM12.69 4.97001C12.69 4.25001 12.57 3.81001 12.34 3.51001C12.12 3.23001 11.69 2.96001 10.73 2.85001C9.75 2.74001 9.34 2.94001 9.15 3.13001C8.96 3.34001 8.81 3.77001 8.92 4.64001C9.01 5.32001 9.2 5.79001 9.5 6.10001C9.78 6.39001 10.23 6.61001 11.04 6.61001C11.9 6.61001 12.24 6.42001 12.39 6.25001C12.56 6.06001 12.68 5.71001 12.68 4.96001L12.69 4.97001Z"/></symbol>
         <symbol id="icon-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 8 4 4-4 4m7 0h3"/></symbol>
         <symbol id="icon-login" viewBox="0 0 24 24"><path d="M13 4h6a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6M3 12h12m-4-4 4 4-4 4"/></symbol>
         <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M11 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6m-2-8h12m-4-4 4 4-4 4"/></symbol>
         <symbol id="icon-back" viewBox="0 0 24 24"><path d="M20 12H4m6-6-6 6 6 6"/></symbol>
         <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
         <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+        <symbol id="icon-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-9 4h4"/></symbol>
+        <symbol id="icon-pin" viewBox="0 0 24 24"><path d="m15 3 6 6-4 1-3 3v3l-2 2-6-6 2-2h3l3-3 1-4Zm-6 12-6 6"/></symbol>
+        <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
         <symbol id="icon-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
         <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
         <symbol id="icon-usage" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0M12 16l4-5M4 17h3m10 0h3"/><circle cx="12" cy="16" r="1"/></symbol>
         <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+        <symbol id="icon-image" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><circle cx="6" cy="6" r="1"/><path d="m3 12 3.5-3 2 1.5 2.5-3 2 2.5"/></symbol>
         <symbol id="icon-file-link" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v6h5"/></symbol>
         <symbol id="icon-web-link" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-9 9m7-1v6H5V7h6"/></symbol>
         <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
@@ -617,83 +859,148 @@ function render(css, script, logo, nonce, source) {
         <symbol id="icon-automatic" viewBox="0 0 24 24"><path d="m12 2 1.7 5.3L19 9l-5.3 1.7L12 16l-1.7-5.3L5 9l5.3-1.7zM5 15l.9 2.1L8 18l-2.1.9L5 21l-.9-2.1L2 18l2.1-.9zM19 13l.9 2.1 2.1.9-2.1.9L19 19l-.9-2.1L16 16l2.1-.9z"/></symbol>
         <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
         <symbol id="icon-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v5c0 5-3.3 8.3-8 10-4.7-1.7-8-5-8-10V6zM12 8v5m0 3h.01"/></symbol>
+        <symbol id="icon-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="6"/><path d="M12 9v6"/></symbol>
         <symbol id="icon-plan" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M9 10h6m-6 4h6m-6 4h3"/></symbol>
         <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m4 20 1-5L16 4l4 4L9 19zm10-14 4 4"/></symbol>
     </svg>
     <header class="topbar">
-        <span class="brand">AI-CORE <button id="active-provider" class="quiet" type="button" aria-expanded="false" aria-controls="settings">Chat</button></span>
+        <span class="brand"><button id="active-provider" class="quiet" type="button" aria-expanded="false" aria-controls="settings">${icon("provider-" + providerId)}<span id="active-provider-name">${providers[providerId].name}</span></button></span>
         <div class="toolbar">
+            <div id="usage-warning" class="quota-alert" hidden>
+                <span class="quota-alert-icon" tabindex="0" role="img" aria-label="Cuota" aria-describedby="quota-tooltip">${icon("usage")}<span id="quota-badge-count" aria-hidden="true"></span></span>
+                <div id="quota-tooltip" role="tooltip"></div>
+            </div>
             <button id="new" class="quiet" type="button" aria-label="Nueva conversaci&#243;n" title="Nueva conversaci&#243;n">${icon("compose")}</button>
-            <button id="setup" class="quiet" type="button" aria-label="Ajustes" title="Ajustes" aria-expanded="false" aria-controls="settings">${icon("settings")}<span id="usage-warning" aria-hidden="true" hidden>!</span></button>
+            <button id="setup" class="quiet" type="button" aria-label="Ajustes" title="Ajustes" aria-expanded="false" aria-controls="settings">${icon("settings")}</button>
         </div>
     </header>
-    <dialog id="settings" class="popup" aria-labelledby="setup-title">
-        <div class="usage-heading settings-heading">
+    <dialog id="settings" class="sidebar-dialog" aria-labelledby="setup-title">
+        <div class="sidebar-dialog-header">
             <h1 id="setup-title">${icon("settings")}Ajustes de AI-CORE</h1>
             <button id="settings-close" class="quiet" type="button" aria-label="Cerrar ajustes" autofocus>${icon("close")}</button>
         </div>
-        <div class="settings-content">
-            <div class="settings-card">
-                <label for="provider">Proveedor activo</label>
-                <select id="provider">
-                    <option value="codex">Codex</option>
-                    <option value="claude">Claude Code</option>
-                    <option value="copilot">GitHub Copilot</option>
-                </select>
-                <label class="history-setting"><input id="save-history" type="checkbox" aria-describedby="history-setting-help"> Guardar historial local</label>
-                <p id="history-setting-help">Guarda los turnos y su actividad en este espacio de trabajo.</p>
-                <label for="turn-notifications">Notificaciones al finalizar un turno</label>
-                <select id="turn-notifications" disabled>
-                    <option value="always">Activadas</option>
-                    <option value="background">Solo en segundo plano</option>
-                    <option value="off">Desactivadas</option>
-                </select>
+        <div class="settings-tabs" role="tablist" aria-label="Secciones de ajustes">
+            <button id="settings-tab-account" class="quiet" type="button" role="tab" aria-selected="true" aria-controls="settings-account">
+                ${icon("profile")} Cuenta
+            </button>
+            <button id="settings-tab-preferences" class="quiet" type="button" role="tab" aria-selected="false" aria-controls="settings-preferences" tabindex="-1">
+                ${icon("settings")} Preferencias
+            </button>
+        </div>
+        <div class="sidebar-dialog-body settings-content">
+            <div id="settings-account" role="tabpanel" aria-labelledby="settings-tab-account" tabindex="0">
+                <section class="settings-section profile-summary" aria-labelledby="account-title">
+                    <h2 id="account-title" class="visually-hidden">Cuenta</h2>
+                    <label for="provider">Proveedor</label>
+                    <select id="provider">
+                        <option value="codex">Codex</option>
+                        <option value="claude">Claude Code</option>
+                        <option value="copilot">GitHub Copilot</option>
+                    </select>
+                    <div class="profile-provider-line">
+                        <strong id="profile-provider"></strong>
+                        <span id="profile-active" hidden>Activo en el chat</span>
+                    </div>
+                    <p id="account-selection-help" class="settings-help" hidden>Guarda los cambios para usar este proveedor en el chat.</p>
+                    <div id="profile-account"></div>
+                    <div class="profile-badges">
+                        <span id="profile-plan" hidden></span>
+                        <span id="profile-status" role="status"></span>
+                    </div>
+                    <p id="profile-description" hidden></p>
+                    <div class="account-web-actions" role="group" aria-label="Cuenta y facturaci&#243;n">
+                        <button class="quiet" type="button" data-account-page="account">${icon("settings")}<span>Configurar cuenta</span>${icon("web-link")}</button>
+                        <button class="quiet" type="button" data-account-page="plan">${icon("plan")}<span>Ampliar suscripci&#243;n</span>${icon("web-link")}</button>
+                        <button class="quiet" type="button" data-account-page="credits">${icon("usage")}<span id="account-credits-label">Cr&#233;ditos y uso</span>${icon("web-link")}</button>
+                    </div>
+                    <div class="profile-actions">
+                        <button id="refresh" class="quiet popup-row" type="button">${icon("refresh")}Actualizar cuenta</button>
+                        <button id="account-cli" class="quiet popup-row" type="button" hidden>${icon("terminal")}Ver o cambiar cuenta en Copilot CLI</button>
+                        <button id="login" class="quiet popup-row" type="button">${icon("login")}Iniciar sesi&#243;n</button>
+                        <button id="logout" class="quiet popup-row" type="button" hidden>${icon("logout")}Cerrar sesi&#243;n</button>
+                    </div>
+                </section>
+                <section class="settings-section settings-quota" aria-labelledby="usage-title">
+                    <h2 id="usage-title">${icon("usage")} Uso de cuota</h2>
+                    <p id="usage-status" role="status">Consultando cuota&#8230;</p>
+                    <p id="usage-summary" hidden></p>
+                    <div id="usage-windows"></div>
+                    <button id="claude-native-usage" class="quiet" type="button" hidden>Consultar /usage en Claude Code</button>
+                </section>
             </div>
-            <div class="settings-card profile-summary">
-                <strong id="profile-provider"></strong>
-                <div id="profile-account"></div>
-                <div class="profile-badges">
-                    <span id="profile-plan" hidden></span>
-                    <span id="profile-status" role="status"></span>
-                </div>
-                <p id="profile-description" hidden></p>
-            </div>
-            <div class="profile-actions">
-                <button id="usage-button" class="quiet popup-row" type="button" aria-haspopup="dialog" aria-controls="usage-dialog">${icon("usage")}<span id="usage-label">Uso de cuota</span><span id="quota-preview" hidden><span id="quota-remaining"></span><progress id="quota-meter" max="100" aria-label="Cuota disponible"></progress></span></button>
-                <button id="keybindings" class="quiet popup-row" type="button">${icon("keyboard")}Atajos de teclado</button>
-                <button id="refresh" class="quiet popup-row" type="button">${icon("refresh")}Actualizar cuenta</button>
-                <button id="account-cli" class="quiet popup-row" type="button" hidden>${icon("terminal")}Ver o cambiar cuenta en Copilot CLI</button>
-                <button id="login" class="quiet popup-row" type="button">${icon("login")}Iniciar sesi&#243;n</button>
-                <button id="logout" class="quiet popup-row" type="button" hidden>${icon("logout")}Cerrar sesi&#243;n</button>
+            <div id="settings-preferences" role="tabpanel" aria-labelledby="settings-tab-preferences" tabindex="0" hidden>
+                <section class="settings-section preferences" aria-labelledby="preferences-title">
+                    <h2 id="preferences-title" class="visually-hidden">Preferencias</h2>
+                    <h3 class="settings-subheading">${icon("settings")} General</h3>
+                    <div class="preference-row">
+                        <div>
+                            <label for="save-history">Guardar historial local</label>
+                            <p id="history-setting-help" class="settings-help">Guarda los turnos y su actividad en este espacio de trabajo.</p>
+                        </div>
+                        <input id="save-history" class="settings-switch" type="checkbox" role="switch" aria-describedby="history-setting-help">
+                    </div>
+                    <div class="preference-row">
+                        <div>
+                            <label for="turn-notifications">Notificaciones al finalizar un turno</label>
+                            <p id="notification-setting-help" class="settings-help">Elige cu&#225;ndo quieres que VS Code muestre un aviso.</p>
+                        </div>
+                        <select id="turn-notifications" aria-describedby="notification-setting-help" disabled>
+                            <option value="always">Activadas</option>
+                            <option value="background">Solo en segundo plano</option>
+                            <option value="off">Desactivadas</option>
+                        </select>
+                    </div>
+                    <button id="keybindings" class="quiet popup-row preference-shortcuts" type="button">${icon("keyboard")}Atajos de teclado</button>
+                    <h3 class="settings-subheading">${icon("shield")} Permisos por agente</h3>
+                    <div class="preference-permission">
+                        <label for="approval-codex">Codex <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
+                        <select id="approval-codex" aria-describedby="approval-codex-warning" disabled></select>
+                        <p id="approval-codex-warning" class="permission-warning" hidden>Acceso completo permite trabajar fuera del entorno aislado sin confirmaci&#243;n.</p>
+                    </div>
+                    <div class="preference-permission">
+                        <label for="approval-claude">Claude Code <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
+                        <select id="approval-claude" aria-describedby="approval-claude-warning" disabled></select>
+                        <p id="approval-claude-warning" class="permission-warning" hidden>Omitir permisos reduce las confirmaciones de Claude Code.</p>
+                    </div>
+                    <div class="preference-permission">
+                        <label for="approval-copilot">GitHub Copilot <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
+                        <select id="approval-copilot" aria-describedby="approval-copilot-help approval-copilot-warning" disabled></select>
+                        <p id="approval-copilot-help" class="settings-help">Se aplica al siguiente turno al reiniciar la conexi&#243;n con Copilot CLI si cambia el modo.</p>
+                        <p id="approval-copilot-warning" class="permission-warning" hidden>Permitir todo concede permisos amplios para herramientas, rutas y URL.</p>
+                    </div>
+                </section>
             </div>
         </div>
-        <footer class="settings-footer">
-            <button id="settings-save" type="button">Guardar cambios</button>
+        <footer class="sidebar-dialog-footer">
+            <span id="settings-pending" role="status" hidden>Cambios pendientes</span>
+            <button id="settings-save" type="button" disabled>Guardar cambios</button>
             <button id="settings-cancel" class="quiet" type="button">Cancelar</button>
         </footer>
     </dialog>
-    <dialog id="usage-dialog" class="popup" aria-labelledby="usage-title">
-        <div class="usage-heading">
-            <h1 id="usage-title">Uso de cuota</h1>
-            <button id="usage-close" class="quiet" type="button" aria-label="Cerrar" autofocus>${icon("close")}</button>
+    <dialog id="image-zoom" class="sidebar-dialog" aria-labelledby="image-zoom-title">
+        <div class="sidebar-dialog-header">
+            <h1 id="image-zoom-title">Vista ampliada</h1>
+            <button id="image-zoom-close" class="quiet" type="button" aria-label="Cerrar imagen ampliada" title="Cerrar" autofocus>${icon("close")}</button>
         </div>
-        <div class="usage-content">
-            <p id="usage-status" role="status"></p>
-            <div id="usage-windows"></div>
-            <nav id="usage-pages" aria-label="Periodos de cuota" hidden>
-                <button id="usage-prev" class="quiet" type="button" aria-label="Periodo anterior">&#8249;</button>
-                <span id="usage-page" role="status"></span>
-                <button id="usage-next" class="quiet" type="button" aria-label="Periodo siguiente">&#8250;</button>
-            </nav>
-            <button id="claude-native-usage" class="quiet" type="button" hidden>Consultar /usage en Claude Code</button>
+        <div class="sidebar-dialog-body image-zoom-body">
+            <img id="image-zoom-preview" alt="">
         </div>
     </dialog>
     <main>
         <div id="chat" hidden>
             <nav id="recent" aria-label="Historial de conversaciones" hidden>
-                <input id="history-search" type="search" placeholder="Buscar conversaciones" aria-label="Buscar conversaciones">
-                <label class="history-setting"><input id="show-archived" type="checkbox"> Mostrar archivadas</label>
-                <button id="stop-background" class="quiet" type="button" hidden>Detener respuesta en curso</button>
+                <div class="history-search-field">
+                    ${icon("search")}
+                    <input id="history-search" type="search" placeholder="Buscar conversaciones" aria-label="Buscar conversaciones">
+                    <button id="clear-history-search" class="quiet" type="button" aria-label="Limpiar b&#250;squeda" title="Limpiar b&#250;squeda (Esc)" hidden>${icon("close")}</button>
+                </div>
+                <div class="history-filters">
+                    <span id="history-count"></span>
+                    <button id="show-archived" class="quiet" type="button" aria-pressed="false">${icon("archive")}<span>Mostrar archivadas</span></button>
+                </div>
+                <div id="history-stop-slot">
+                    <button id="stop-background" class="quiet history-stop" type="button" aria-label="Detener respuesta en curso" title="Detener respuesta en curso" hidden>${icon("stop")}<span>Detener</span></button>
+                </div>
                 <p id="provider-history-status" role="status" hidden></p>
                 <p id="history-loading" role="status">Cargando historial&#8230;</p>
                 <p id="history-error" role="status"></p>
@@ -731,11 +1038,28 @@ function render(css, script, logo, nonce, source) {
             <div id="transcript" aria-label="Conversation"></div>
             <div id="welcome" aria-hidden="true" hidden><img src="${logo}" alt=""></div>
             <div id="compose-area" class="compose-area" hidden>
-                <p id="turn-indicator" role="status" hidden></p>
-                <div id="follow-ups" aria-label="Mensajes en cola" hidden></div>
                 <p id="chat-error" role="status" hidden></p>
-                <button id="retry" class="quiet" type="button" hidden>Preparar reintento</button>
+                <button id="retry" class="quiet" type="button" hidden title="Recuperar el mensaje anterior para volver a enviarlo">Preparar reintento</button>
+                <section id="composer-file-review" aria-label="Archivos modificados" hidden>
+                    <div class="composer-file-header">
+                        <button id="composer-file-toggle" type="button" class="quiet" aria-controls="composer-file-body" aria-expanded="true">
+                            ${icon("chevron")} <span id="composer-file-count"></span><span id="composer-file-totals"></span>
+                        </button>
+                        <div class="composer-file-actions">
+                            <button id="composer-file-diff" type="button"><span id="composer-file-diff-label">Ver cambios</span>${icon("web-link")}</button>
+                            <span id="composer-file-revert-control">
+                                <button id="composer-file-revert" type="button" class="quiet">${icon("history")}<span>Revertir</span></button>
+                            </span>
+                        </div>
+                    </div>
+                    <div id="composer-file-body">
+                        <ul id="composer-file-list" aria-label="Archivos del turno"></ul>
+                        <button id="composer-file-more" class="quiet" type="button" aria-controls="composer-file-list" aria-expanded="false" hidden><span></span>${icon("chevron")}</button>
+                    </div>
+                    <div id="composer-file-feedback" role="status" tabindex="-1" hidden></div>
+                </section>
                 <form id="composer">
+                    <div id="follow-ups" aria-label="Mensajes en cola" hidden></div>
                     <div id="attachments" hidden></div>
                     <details id="instruction-settings" hidden>
                         <summary>Instrucciones del nuevo chat</summary>
@@ -743,16 +1067,16 @@ function render(css, script, logo, nonce, source) {
                     </details>
                     <textarea id="message" rows="2" maxlength="20000" aria-label="Mensaje" placeholder="¿Qué quieres hacer?"></textarea>
                     <div class="composer-controls">
-                        <button id="attach" class="quiet" type="button" aria-label="Adjuntar contexto" title="Adjuntar contexto" popovertarget="attach-menu">${icon("plus")}</button>
+                        <button id="attach" class="quiet" type="button" aria-label="Adjuntar contexto" title="Abrir las opciones para adjuntar contexto" popovertarget="attach-menu">${icon("plus")}</button>
                         <div id="attach-menu" class="popup" popover>
-                            <button id="attach-files" class="quiet popup-row" type="button">${icon("plus")}Adjuntar archivos</button>
-                            <button id="open-tab-context" class="quiet popup-row" type="button">Añadir archivo de una pestaña abierta</button>
-                            <button id="editor-selection" class="quiet popup-row" type="button">${icon("terminal")}Adjuntar selecci&#243;n del editor</button>
+                            <button id="attach-files" class="quiet popup-row" type="button" title="Seleccionar archivos para adjuntarlos al mensaje">${icon("plus")}<span>Adjuntar archivos</span></button>
+                            <button id="open-tab-context" class="quiet popup-row" type="button" title="Adjuntar el contenido de un archivo abierto en VS Code">${icon("file-link")}<span>Adjuntar archivo abierto</span></button>
+                            <button id="editor-selection" class="quiet popup-row" type="button" title="Adjuntar el texto seleccionado en el editor">${icon("edit")}<span>Adjuntar selecci&#243;n</span></button>
                         </div>
                         <input id="files" type="file" multiple hidden>
                         <div id="composer-permissions"></div>
                         <div class="model-controls">
-                            <button id="model-picker" class="quiet" type="button" popovertarget="model-menu">Modelo</button>
+                            <button id="model-picker" class="quiet" type="button" popovertarget="model-menu" title="Cambiar el modelo y el esfuerzo de razonamiento">Modelo</button>
                             <div id="model-menu" class="popup" popover>
                                 <label for="model">Modelo</label>
                                 <select id="model"><option value="">Predeterminado</option></select>
@@ -760,9 +1084,12 @@ function render(css, script, logo, nonce, source) {
                                 <select id="effort" hidden></select>
                             </div>
                         </div>
-                        <button id="send" class="send" type="submit" aria-label="Enviar" title="Enviar" disabled>${icon("send")}<span aria-hidden="true">Encolar</span></button>
-                        <button id="stop" class="send" type="button" aria-label="Detener turno" title="Detener turno" hidden>${icon("stop")}</button>
-                        <button id="steer" class="quiet" type="button" title="Solicitar cancelación y enviar al cerrar el turno activo" hidden>Redirigir</button>
+                        <div class="composer-actions">
+                            <button id="enqueue" class="quiet composer-secondary" type="button" aria-label="Encolar" title="Enviar este mensaje cuando le toque en la cola" hidden>${icon("clock")}</button>
+                            <button id="steer" class="quiet composer-secondary" type="button" aria-label="Redirigir" title="Detener el turno activo y enviar este mensaje al terminar" hidden>${icon("send")}</button>
+                            <button id="send" class="send" type="submit" aria-label="Enviar" title="Enviar el mensaje" disabled>${icon("send")}</button>
+                            <button id="stop" class="send" type="button" aria-label="Detener turno" title="Detener la respuesta en curso" hidden>${icon("stop")}</button>
+                        </div>
                     </div>
                 </form>
             </div>
@@ -770,7 +1097,7 @@ function render(css, script, logo, nonce, source) {
         <p id="chat-status" class="chat-status" role="status"></p>
         <div id="standalone-permissions">
             <div id="permissions-control" hidden>
-                <button id="permissions" class="quiet" type="button" popovertarget="permissions-panel">${icon("shield")}<span id="permissions-label">Permisos</span>${icon("chevron")}</button>
+                <button id="permissions" class="quiet" type="button" popovertarget="permissions-panel" title="Consultar o cambiar el modo de aprobaci&#243;n">${icon("shield")}<span id="permissions-label">Permisos</span>${icon("chevron")}</button>
                 <div id="permissions-panel" class="popup" role="group" aria-labelledby="permissions-title" popover>
                     <div class="permissions-heading">
                         <span id="permissions-title"></span>
@@ -782,6 +1109,7 @@ function render(css, script, logo, nonce, source) {
             </div>
         </div>
     </main>
+    </div>
     <script nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;

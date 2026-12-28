@@ -76,10 +76,17 @@ class CodexChat {
             const complete = this.pending.get(message.id);
             this.pending.delete(message.id);
             complete(message.error, message.result);
+        } else if (message.method === 'account/rateLimits/updated' && message.params?.rateLimits) {
+            this.publish({ type: 'quota-update', limits: message.params.rateLimits });
         } else if (this.active && message.params?.threadId === this.threadId) {
             const { params } = message;
             if (message.method === 'item/agentMessage/delta') {
                 this.publish({ type: 'delta', item: params.itemId, text: params.delta });
+            } else if (message.method === 'item/commandExecution/outputDelta' && typeof params.delta === 'string') {
+                this.publish({
+                    type: 'activity', item: params.itemId, kind: 'command', append: true,
+                    detail: params.delta.slice(0, 24000), outputTruncated: params.delta.length > 24000 || undefined,
+                });
             } else if (message.method === 'item/reasoning/summaryTextDelta') {
                 this.publish({
                     type: 'activity', item: params.itemId + '-summary-' + params.summaryIndex,
@@ -122,7 +129,7 @@ class CodexChat {
                 kind = 'command';
                 label = 'Comando';
                 heading = item.command;
-                detail = [item.command, item.aggregatedOutput].filter(Boolean).join('\n');
+                detail = item.aggregatedOutput;
                 break;
             case 'fileChange':
                 kind = 'file';
@@ -130,12 +137,26 @@ class CodexChat {
                 label = 'Cambios en archivos';
                 changes = (item.changes ?? []).filter(change => typeof change.path === 'string').map(change => {
                     const diff = change.diff || '';
-                    const lines = diff.split('\n');
-                    const added = lines.filter(line => line.startsWith('+') && !line.startsWith('+++ ')).length;
-                    const removed = lines.filter(line => line.startsWith('-') && !line.startsWith('--- ')).length;
+                    const binary = /^(?:GIT binary patch|Binary files .+ differ)$/m.test(diff);
+                    const hasHunks = !binary && /^@@ -\d/m.test(diff);
+                    let added = 0;
+                    let removed = 0;
+                    let inHunk = false;
+                    for (const line of diff.split('\n')) {
+                        if (line.startsWith('@@ ')) inHunk = true;
+                        else if (line.startsWith('diff --git ')) inHunk = false;
+                        else if (inHunk && line.startsWith('+')) added++;
+                        else if (inHunk && line.startsWith('-')) removed++;
+                    }
+                    const renamedFrom = /^rename from (.+)$/m.exec(diff)?.[1]?.trim();
+                    const renamedTo = /^rename to (.+)$/m.exec(diff)?.[1]?.trim();
                     const operation = typeof change.kind === 'string' ? change.kind : change.kind?.type;
-                    return { path: change.path, added, removed, diff: diff.slice(0, 24000),
-                        operation: ['add', 'delete', 'update'].includes(operation) ? operation : undefined };
+                    return {
+                        path: change.path, added: hasHunks ? added : undefined, removed: hasHunks ? removed : undefined,
+                        binary, renamedFrom, renamedTo, diff: diff.slice(0, 24000), truncated: diff.length > 24000,
+                        operation: renamedFrom && renamedTo ? 'rename' :
+                            ['add', 'delete', 'update'].includes(operation) ? operation : undefined,
+                    };
                 });
                 break;
             case 'collabAgentToolCall':
@@ -158,6 +179,7 @@ class CodexChat {
         this.publish({
             type: 'activity', item: item.id, label, kind, heading, changes,
             detail: detail?.slice(0, 24000), durationMs: item.durationMs, exitCode: item.exitCode,
+            outputTruncated: kind === 'command' && typeof detail === 'string' ? detail.length > 24000 : undefined,
             status: !completed ? (item.status || 'inProgress') :
                 (Number.isInteger(item.exitCode) && item.exitCode !== 0 ? 'failed' : item.status || 'completed'),
         });

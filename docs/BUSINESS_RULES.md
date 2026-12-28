@@ -5,7 +5,7 @@
 - The extension runs in trusted VS Code workspaces. Only one turn can run at a time in the active chat view. Provider switching and account actions are blocked while a turn is active.
 - The sidebar can queue up to eight follow-up messages per conversation. A follow-up waits for the active turn to close. When the provider reports ongoing subagents or cannot confirm cancellation, the queue waits for explicit resumption.
 - Work starts in the local workspace folder for the active editor, or the first local workspace folder. If neither exists, the extension uses the system temporary directory.
-- Codex starts in manual approval mode for each new chat. Automatic approval routes eligible requests to the configured reviewer. Full access uses the unrestricted Codex sandbox mode with approval policy set to never, subject to provider policy.
+- Codex starts in manual approval mode unless the user saves another default or selects a mode in the chat. Automatic approval routes eligible requests to the configured reviewer. Full access uses the unrestricted Codex sandbox mode with approval policy set to never, subject to provider policy.
 - Claude passes its selected permission mode to the CLI. Copilot uses the permissions configured in its CLI and sends compatible requests to the VS Code host for an approval decision.
 
 ## Messages, attachments and retention

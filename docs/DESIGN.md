@@ -1,6 +1,8 @@
 # Sidebar design
 
-- The toolbar has controls for new chat and settings. The active provider name in the header also opens the settings dialog. It separates saved preferences from the active account and shows available quota alongside the account actions.
+The view title is **AI-CORE CHAT**. Inside the sidebar, the header shows the active provider name.
+
+- The toolbar has controls for new chat and settings. The active provider icon and name in the header open settings. The Copilot mark uses [VS Code Codicons](https://github.com/microsoft/vscode-codicons/blob/main/src/icons/copilot.svg) under its [license](https://github.com/microsoft/vscode-codicons/blob/main/LICENSE). It separates saved preferences from the active account and shows available quota alongside the account actions.
 - The sidebar opens on history, with search, an archive filter, conversation previews and a visible new-conversation action. The empty thread displays the same [AI-CORE SVG](../media/ai-core.svg) used by the Activity Bar.
 - A conversation shows its title and actions above a scrolling transcript. The transcript scrolls inside the panel while the toolbar and composer remain in view. User messages appear in right-aligned bubbles. Assistant responses use the main column. Message actions appear below each message on hover or keyboard focus. The turn activity header shows step and failure counts. The expanded list puts failures first, groups consecutive successful commands and bounds previews. A separate card lists changed files and expandable diffs when available.
 - The compact composer uses the sidebar width and accepts draft text while a turn is running. The queue above it shows pending messages, their order and the controls for editing or cancelling them. Attachment previews can be removed before sending. The permission control reflects the active integration. One model button opens the model and reasoning effort selectors.
@@ -8,3 +10,59 @@
 - The Webview renders permitted Markdown elements through DOM nodes and text. Web and file links use the same underlined style and show their destination on hover or keyboard focus. Long code, tool output and wide tables scroll within their containers. Workspace image thumbnails stay within the transcript column.
 
 The source of truth is the [Webview template](../src/extension.js), [shared styles](../media/chat.css) and [rendering code](../media/chat.js). The logo change described here is present in the workspace source and requires a fresh package to reach an installed copy.
+
+
+## Transcript typography
+
+Prose follows the VS Code UI font and uses an 80-character reading measure.
+Commands, code, paths and execution metadata use the editor font. Text links
+underline on hover and keyboard focus. Tables scroll within their container,
+with a sticky header on long tables. Open an image thumbnail to inspect it in
+a larger dialog.
+
+Common LaTeX commands and numeric exponents have a readable text fallback. Diffs use a colored inline preview when patch
+text is available. The chat continues to show bounded tool previews instead
+of including raw MCP request payloads in the transcript.
+
+
+Links keep their icons and labels together. Tables fit their content and scroll
+when wider than the panel. Code blocks use a compact copy toolbar, with export
+for patches. Formula tooltips retain the original LaTeX source.
+Completed-turn metadata sits in the activity header.
+
+## Visible text and separators
+
+All user-facing UI text must render with correct UTF-8 accents, punctuation and
+symbols. Separate short labels and metadata with a middle dot surrounded by
+spaces (`·`). For example, write `Completado · 4 s` or
+`Actividad del turno · 5 pasos` when a view shows a step count. The current
+turn header shows the latest command.
+
+When modifying the UI, review the rendered text for damaged accents, the
+replacement character, and question marks standing in for separators or other
+symbols. Pay particular attention to labels assembled from multiple values,
+tooltips and error messages. Use literal UTF-8 characters or explicit escapes
+in source code so the final text displays the intended characters.
+
+
+Large dialogs fill the sidebar and keep a visible title and a close action.
+Only the content region scrolls. Settings uses flat sections and separators
+for account, quota and preferences. Image zoom uses the same dialog shell.
+
+
+Code blocks and inline snippets use the editor font with explicit monospaced
+fallbacks. Code surfaces and borders contrast with the surrounding transcript.
+Unified diffs use separate colors for additions, removals and hunk headings.
+Main headings have extra space before and after each section.
+
+
+Settings presents account and quota together under **Cuenta**, and chat options
+under **Preferencias**. The tab strip stays visible while content scrolls.
+Switch tabs with the arrow keys, Home or End. Draft preferences are retained
+until the dialog is saved or dismissed.
+
+
+The quota warning appears as a separate header icon. Hover or keyboard focus
+shows the short, long and extra quota summary. Settings uses semantic quota
+colors, account badges, contextual permission warnings and a pending-changes
+label. Save is enabled only while a setting differs from its applied value.

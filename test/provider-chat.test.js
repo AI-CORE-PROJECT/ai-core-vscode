@@ -208,3 +208,38 @@ test('Codex loads workspace history and resumes the stored thread without replay
     assert.deepEqual(requests.map(({ method }) => method),
         ['thread/list', 'thread/turns/list', 'thread/read', 'thread/resume', 'turn/start']);
 });
+
+test('Codex publishes bounded command output and preserves exit and duration metadata', () => {
+    const { CodexChat } = require('../src/codex-chat');
+    const events = [];
+    const chat = Object.assign(Object.create(CodexChat.prototype), {
+        publish: event => events.push(event), pending: new Map(), active: true, threadId: 'test-thread',
+    });
+    chat.receive(JSON.stringify({
+        method: 'item/commandExecution/outputDelta',
+        params: { threadId: 'test-thread', itemId: 'test-item', delta: 'x'.repeat(24001) },
+    }));
+    chat.publishActivity({
+        type: 'commandExecution', id: 'test-item', command: 'print-example',
+        aggregatedOutput: 'Example output', exitCode: 3, durationMs: 200,
+    }, true);
+    assert.equal(events[0].detail.length, 24000);
+    assert.equal(events[0].outputTruncated, true);
+    assert.equal(events[1].heading, 'print-example');
+    assert.equal(events[1].detail, 'Example output');
+    assert.equal(events[1].status, 'failed');
+    assert.equal(events[1].durationMs, 200);
+    assert.equal(events[1].outputTruncated, false);
+});
+
+test('Copilot applies the saved approval mode when starting its ACP process', async () => {
+    for (const [mode, flags] of [['default', []], ['assisted', ['--assisted-approval']], ['allow-all', ['--allow-all']]]) {
+        const { CopilotChat } = mockProvider((child, message, args) => {
+            assert.deepEqual(Array.from(args), ['--acp', '--stdio', ...flags]);
+            child.send({ id: message.id, result: { protocolVersion: 1 } });
+        });
+        const chat = new CopilotChat('synthetic', process.cwd(), () => {}, async () => undefined, mode);
+        await chat.initialize();
+        chat.dispose();
+    }
+});

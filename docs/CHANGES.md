@@ -1,5 +1,65 @@
 # Changes
 
+- The file review card now separates status and line counts from diff and restore actions. Long reviews expand in place and restoration shows progress and the result.
+
+- The quota badge shows reported credits or remaining quota and refreshes from provider events or periodic account readings.
+
+- Added provider-specific account, subscription and credit shortcuts. Preferences groups approval controls by provider and uses an accessible switch for local history.
+
+- The **Cuenta** tab previews each provider?s account and quota and opens its session actions independently of the active chat provider. Saving applies the new chat provider.
+
+- Turn activity shows a live timer above the response and becomes the turn?s single completion summary. Common formulas use a readable fallback, and patch blocks use a lighter surface.
+
+- Updated the [README](../README.md), [chat guide](features/chat.md) and [local installation steps](DEVELOPMENT.md#install-a-vsix) to match the current sidebar, provider settings and VSIX workflow.
+
+- Copilot has its own saved approval mode. Changes take effect on the next turn with a fresh ACP connection.
+
+- Attachment menu entries align their icons and labels, including the open-file action.
+
+- Settings highlights low quota and groups preferences by purpose. Unsaved changes enable the save button. The chat header shows a separate quota alert with a compact hover and keyboard-focus summary.
+
+- File review includes workspace changes observed during a turn, including edits made by shell commands. Provider-confirmed entries take precedence over observed paths.
+
+- Queued messages render Markdown immediately, show their position and context, and can be promoted with Send now. The queue and message field share a frame.
+
+- Streaming replies use the Markdown renderer from their first visible frame. Image previews load when the message is finalized.
+
+- Settings separates account and quota from chat preferences in keyboard-accessible tabs with icons.
+
+- Command activity uses a compact group and individual expandable rows. Expanded commands show a bounded Shell panel with the invocation, captured output and outcome.
+
+- The composer stays at the bottom while loading or switching conversations, including when both the welcome screen and transcript are hidden.
+
+- The latest turn outcome is visible above the composer independently of the collapsed activity summary.
+
+- Code, paths and formulas use explicit monospace fallbacks. Snippets have clearer contrast, diffs color their changes, and main headings have more space.
+
+- Modified files appear above the composer. Large batches have a searchable file list, and captured diffs open in a read-only editor tab. Verified before/after snapshots can restore existing workspace text after confirmation.
+
+- The transcript hides the general activity indicator during execution and shows the activity summary when the turn ends. Approval requests and tool failures can still surface immediately.
+
+- Settings and image zoom fill the sidebar with persistent dialog controls. Account, quota and preferences use flat sections instead of nested cards.
+
+- The shared transcript uses a compact elapsed-time header for completed turns and the latest command while working. Codex, Claude Code and Copilot use the same presentation for text and available tool output.
+
+- The activity header shows the latest command and starts collapsed. Opening it reveals the command list, with status and a per-command inspector.
+
+- Transcript links, tables, code actions and completion metadata use a more compact layout. Formulas display separately from executable code, and the final turn view preserves manually opened activity.
+
+- Send and Stop share the primary composer position. Queue and Redirect appear beside it as separate icon buttons. Project instructions require a UTF-8 and visible-text review.
+
+- Settings show quota directly below the account. Provider history responses no longer overwrite the account profile.
+
+- The transcript follows VS Code typography and link states. The renderer adds inline emphasis, horizontal rules, readable LaTeX source, image zoom and retry, and colored diff lines.
+
+- Turn activity groups steps by category, shows elapsed time while running and opens on approval or the first failure. Command inspectors distinguish complete output from bounded captures and offer separate copy actions. Turn details show available usage and changed paths.
+
+- The composer uses a clock to queue a follow-up and a send arrow to redirect an active turn. Composer controls explain their actions in tooltips.
+
+- Settings can save separate approval defaults for Codex and Claude Code. An explicit chat selection takes precedence.
+
+- Account quota uses a shared three-row view for short-term, long-term and extra capacity. The summary describes the available route without combining reset periods. Missing or expired data remains visible as such.
+
 - The approval menu opens above the composer in a native popover so the scrollable composer does not clip the permission options.
 
 - The transcript scrolls independently of the composer. History loads on startup, including recent native Codex sessions from the open workspace. Local AI-CORE history is enabled by default where no preference exists.

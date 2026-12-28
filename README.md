@@ -1,50 +1,42 @@
 # AI-CORE for VS Code
 
-AI-CORE brings Codex, Claude Code and GitHub Copilot CLI into one sidebar in desktop VS Code. Start a conversation with your provider, attach context from open editors, and review the tools and file changes reported during a turn.
+AI-CORE is a sidebar chat for Codex, Claude Code and GitHub Copilot CLI. Send a prompt with workspace context, follow the agent's response and commands, and review modified files in the VS Code diff editor.
 
-## Get started
+## Quick start
 
-1. Use desktop VS Code 1.100 or later in a trusted workspace. Install the extension from a [local VSIX](docs/DEVELOPMENT.md#install-a-vsix), or open this repository and press **F5** with **Run AI-CORE Extension**.
-2. Select **AI-CORE** in the Activity Bar. Open **Ajustes**, choose a provider and select **Guardar cambios**.
-3. Sign in through the provider CLI from **Ajustes** and refresh the account if needed. From the provider's history, select **Nueva conversación**.
+1. Use desktop VS Code 1.100 or later in a trusted workspace. [Install a VSIX](docs/DEVELOPMENT.md#install-a-vsix), or open this repository and press **F5** to launch the Extension Development Host.
+2. Select **AI-CORE** in the Activity Bar. Open **Ajustes ? Cuenta** and choose a provider to view its account, quota and session actions.
+3. Sign in if needed and select **Guardar cambios** to use that provider in chat. Select **Nueva conversaci?n** to start.
 
-| Provider | Runtime and sign-in | Chat controls |
+| Provider | Runtime and account | Models and permissions |
 | --- | --- | --- |
-| Codex | Uses Codex App Server. AI-CORE can discover the executable bundled with the Codex extension. | Models and reasoning effort reported by App Server. Manual approval, automatic review or full access. |
-| Claude Code | Requires the Claude Code CLI. Account status comes from `claude auth status`. | Sonnet, Opus and Haiku, with supported effort levels and native permission modes. |
-| GitHub Copilot CLI | Requires an ACP-capable CLI. Use **Ver o cambiar cuenta en Copilot CLI** to manage the account in its terminal. Sign-in is checked when opening an ACP session. | Models advertised by the session and permission defaults from Copilot CLI. |
+| Codex | Codex App Server. AI-CORE can discover the executable bundled with the Codex extension. | Models and reasoning effort reported by App Server. Manual approval, automatic review or full access. |
+| Claude Code | Claude Code CLI. Account status comes from `claude auth status`. | Sonnet, Opus and Haiku aliases, supported effort levels and native permission modes. |
+| GitHub Copilot CLI | ACP-capable Copilot CLI. Manage the account in its terminal. Authentication is checked when opening an ACP session. | Models advertised by ACP. The saved approval mode applies to the next turn after the connection restarts. |
 
-If AI-CORE cannot find a CLI, set its absolute path in VS Code user settings using `aiCore.codexExecutable`, `aiCore.claudeExecutable` or `aiCore.copilotExecutable`.
+If executable discovery fails, set the absolute CLI path with `aiCore.codexExecutable`, `aiCore.claudeExecutable` or `aiCore.copilotExecutable` in VS Code user settings.
 
-## Work in a conversation
+## Use the chat
 
-- Choose the model and reasoning effort from the composer menu when supported. Codex and Claude Code also accept instructions when starting a conversation.
-- Open **+** to attach text files, a selection from the editor or the contents of an open tab, including unsaved edits. Paste or drop images when the model supports them. Copilot also requires image support from the ACP session. See the [attachment limits](docs/BUSINESS_RULES.md#messages-attachments-and-retention).
-- Press **Enter** to send or **Shift+Enter** for a new line. Responses stream into the transcript. While a turn is active, use **Encolar** to send a follow-up after it closes or **Redirigir** to request cancellation and prioritize the new instruction. You can stop generation and keep the partial response, prepare a retry as a draft, or edit and regenerate in a branch.
-- Read Markdown, tables and highlighted code, and copy or save code blocks. Hover over a link or focus it with the keyboard to see its destination. Local file links open in VS Code.
-- Expand **Actividad del turno** to inspect tool calls, exit codes and durations. Failed steps appear first and can be isolated with **Solo fallos**. **Cambios en archivos** lists edited paths and shows diffs or before-and-after contents when the provider supplies them. Token and cost details appear when reported.
+- **Compose and attach context.** Press **Enter** to send or **Shift+Enter** for a new line. Use **+** to attach text files, a selection or the contents of an open editor, including unsaved edits. Paste or drop images when the model supports them. Copilot also needs image support from the ACP session.
+- **Read the response and inspect activity.** Replies stream with Markdown formatting, including tables, code blocks and workspace links. Common formulas have a readable fallback with their LaTeX source in a tooltip. Expand turn activity to inspect commands, captured output, exit codes and durations when available.
+- **Queue a follow-up.** While the agent is working, add a message to the current thread's queue. Reorder it, edit it in place, or use **Enviar ahora** to request a stop and send it once the active turn closes. **Deshacer** is available briefly after removing a queued message.
+- **Review file changes.** The composer shows up to three modified files. **Ver diff** or **Ver todos** opens the native diff editor when Git data or comparable snapshots are available. The Git view compares `HEAD` with the working tree for the listed paths, so it can include edits made outside the turn.
+- **Find conversations.** Search the current provider's history, clear the search with **Esc**, or use **Mostrar archivadas**. An active conversation can be stopped from its history card. Open a conversation's menu for options such as duplication and export to Markdown or JSON.
 
-## Manage conversations
+## Settings and local data
 
-The sidebar opens on the selected provider's history. Search titles and message text, pin frequently used conversations, or use **Mostrar archivadas** to find archived threads. A conversation's menu offers renaming, duplication, deletion and export to Markdown or JSON.
+- **Cuenta** shows the account, plan and available quota, with shortcuts to the provider?s account settings, subscription and usage billing. The header badge shows reported credits or remaining quota. Hover or focus it to see the provider?s quota breakdown and reset times.
+- **Preferencias** contains approval defaults for each provider, local history and turn notifications. The composer exposes permission choices when supported.
+- **Guardar historial local** is enabled for workspaces without a saved preference. It retains conversation text and metadata across VS Code sessions. Codex also lists recent native conversations and can resume those sessions. Attachment contents, captured tool output and provider-side retention follow separate rules. See the [storage reference](docs/DATA_CONTRACTS.md#storage).
 
-Use the back button or **Alt+Left** to return to history. An active turn continues in its original thread, and you can reopen or stop it from the list. The sidebar runs one turn at a time and keeps drafts and scroll positions during the session. Drafts for new threads appear under **Borradores sin enviar**.
+## Develop and verify
 
-AI-CORE saves conversation text and metadata across VS Code sessions by default and respects existing **Guardar historial local** preferences. Codex also lists recent native conversations saved for the open workspace. Select one to read it and send a follow-up to continue the same session. The saved history omits attachment contents and tool previews. Continuing a restored conversation starts a new provider session with a bounded text transcript. Provider session data follows the provider's own retention settings. See [storage and messaging](docs/DATA_CONTRACTS.md#storage).
-
-## Account quota and notifications
-
-**Ajustes** shows the active account and plan when available. Open **Uso de cuota** to see available allowance and reset times for each reported period. Codex and Copilot query their provider for quota. Claude Code uses the latest quota reported during a conversation and offers **Consultar /usage en Claude Code** for a current reading. The settings icon shows a warning when a current quota period reaches 90% usage.
-
-Under **Notificaciones al finalizar un turno**, choose **Activadas**, **Solo en segundo plano** or **Desactivadas**, then select **Guardar cambios**. Background notifications require a turn of at least 15 seconds that ends while the VS Code window is unfocused. The same preference is available as `aiCore.turnNotifications` in VS Code Settings.
-
-## Development
-
-The extension uses JavaScript and the built-in VS Code API. With Node.js available, run these checks from the repository root.
+Run these commands from the repository root with Node.js available.
 
 ```sh
 npm run check
 npm test
 ```
 
-The tests use simulated provider sessions. See the [chat guide](docs/features/chat.md), [development guide](docs/DEVELOPMENT.md), [architecture reference](docs/ARCHITECTURE.md) and [documentation index](docs/INDEX.md) for more detail.
+The automated tests use simulated provider sessions. For installation, live checks and packaging, see the [development guide](docs/DEVELOPMENT.md). For setup, shortcuts and provider-specific behavior, see the [chat guide](docs/features/chat.md). The [documentation index](docs/INDEX.md) lists the maintainer references.
