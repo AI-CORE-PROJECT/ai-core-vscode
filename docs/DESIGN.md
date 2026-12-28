@@ -3,14 +3,17 @@
 The view title is **AI-CORE CHAT**. Inside the sidebar, the header shows the active provider name.
 
 - The toolbar has controls for new chat and settings. The active provider icon and name in the header open settings. The Copilot mark uses [VS Code Codicons](https://github.com/microsoft/vscode-codicons/blob/main/src/icons/copilot.svg) under its [license](https://github.com/microsoft/vscode-codicons/blob/main/LICENSE). It separates saved preferences from the active account and shows available quota alongside the account actions.
-- The sidebar opens on history, with search, an archive filter, conversation previews and a visible new-conversation action. The empty thread displays the same [AI-CORE SVG](../media/ai-core.svg) used by the Activity Bar.
-- A conversation shows its title and actions above a scrolling transcript. The transcript scrolls inside the panel while the toolbar and composer remain in view. User messages appear in right-aligned bubbles. Assistant responses use the main column. Message actions appear below each message on hover or keyboard focus. The turn activity header shows step and failure counts. The expanded list puts failures first, groups consecutive successful commands and bounds previews. A separate card lists changed files and expandable diffs when available.
+- The sidebar opens on history, with search, an archive filter, conversation previews and a visible new-conversation action. The empty thread displays the [AI-CORE logo](../media/ai-core.svg). The Activity Bar uses a [thin outline icon](../media/ai-core-activity.svg) colored by the VS Code theme.
+- A conversation shows its title and actions above a scrolling transcript. The transcript scrolls inside the panel while the toolbar and composer remain in view. User messages appear in right-aligned bubbles. Assistant responses use the main column. Message actions appear below each message on hover or keyboard focus. Turn activity, groups and individual steps start collapsed. Only user interaction opens them. Waiting for approval, failed commands and history restoration must never expand them. Preserve manually opened details when a live turn finishes. The expanded list puts failures first, groups consecutive successful commands and bounds previews. The expanded turn and composer share a file review card with per-file actions and native diffs.
 - The compact composer uses the sidebar width and accepts draft text while a turn is running. The queue above it shows pending messages, their order and the controls for editing or cancelling them. Attachment previews can be removed before sending. The permission control reflects the active integration. One model button opens the model and reasoning effort selectors.
 - The Webview maps panel, card, muted surface, border and text tokens to VS Code theme variables with browser fallbacks. Icons use the current foreground color where appropriate. Buttons have text or accessible labels, and overlay panels support keyboard dismissal.
-- The Webview renders permitted Markdown elements through DOM nodes and text. Web and file links use the same underlined style and show their destination on hover or keyboard focus. Long code, tool output and wide tables scroll within their containers. Workspace image thumbnails stay within the transcript column.
+- When a question or approval request appears in the current conversation, the transcript moves to the latest activity and the composer area brings the request into view.
+- The Webview renders permitted Markdown elements through DOM nodes and text. Web and file links use the same underlined style. File links show their path on hover or keyboard focus. Web links show a preview card with an action to open the original page. The card stays open while the pointer or focus is inside it. Long code, tool output and wide tables scroll within their containers. Workspace image thumbnails stay within the transcript column.
 
 The source of truth is the [Webview template](../src/extension.js), [shared styles](../media/chat.css) and [rendering code](../media/chat.js). The logo change described here is present in the workspace source and requires a fresh package to reach an installed copy.
 
+
+The model button shows the active reasoning effort as a short label beside the model name when the provider supplies it. The effort selector shows the default level when available.
 
 ## Transcript typography
 
@@ -29,6 +32,8 @@ Links keep their icons and labels together. Tables fit their content and scroll
 when wider than the panel. Code blocks use a compact copy toolbar, with export
 for patches. Formula tooltips retain the original LaTeX source.
 Completed-turn metadata sits in the activity header.
+
+Completed turns show a compact metrics chip beside their status. The latest-result control appears beside the scroll-to-end button when the reader is above the latest messages. Approval states use a text label and the theme warning color.
 
 ## Visible text and separators
 
@@ -56,13 +61,18 @@ Unified diffs use separate colors for additions, removals and hunk headings.
 Main headings have extra space before and after each section.
 
 
-Settings presents account and quota together under **Cuenta**, and chat options
-under **Preferencias**. The tab strip stays visible while content scrolls.
+**Cuenta** shows the provider selector, session, usage and billing in that order.
+The active provider’s card has an accent border and a checked **Activo en el chat**
+label. Previewing a different provider removes both cues until the change is saved.
+The provider button in the chat header opens this tab directly. **Preferencias**
+groups general settings and per-agent permissions separately, with full-width
+selectors for the sidebar. The tabs and save controls stay visible while content scrolls.
 Switch tabs with the arrow keys, Home or End. Draft preferences are retained
 until the dialog is saved or dismissed.
 
 
-The quota warning appears as a separate header icon. Hover or keyboard focus
+The header shows a plain usage icon. A balance appears only when the active
+quota route uses extra credits and the balance is known. Hover or keyboard focus
 shows the short, long and extra quota summary. Settings uses semantic quota
 colors, account badges, contextual permission warnings and a pending-changes
 label. Save is enabled only while a setting differs from its applied value.

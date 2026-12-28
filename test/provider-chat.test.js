@@ -33,11 +33,40 @@ function mockProvider(handle) {
         return child;
     }
     vm.runInNewContext(source, {
-        module, require: name => name === 'node:child_process' ? { spawn } : require(name),
+        module, require: name => name === 'node:child_process' ? { spawn } : ['./limits', './capabilities', './question-tool'].includes(name) ? require('../src/' + name.slice(2)) : require(name),
         setTimeout, clearTimeout, AbortController,
     });
     return module.exports;
 }
+
+test('Claude resumes a persisted session after a process restart', async () => {
+    const { ClaudeChat } = mockProvider((child, message, args) => {
+        assert.equal(args[args.indexOf('--resume') + 1], 'synthetic-session');
+        assert.equal(message.message.content[0].text, 'next');
+        child.send({ type: 'result', subtype: 'success' });
+    });
+    const chat = new ClaudeChat('synthetic', () => {}, async () => false);
+    await chat.send('next', [], 'thread', '', '', process.cwd(), 'default', '', 'previous', '', 'synthetic-session');
+});
+
+test('Copilot loads an existing ACP session without duplicating history', async () => {
+    const methods = [];
+    const { CopilotChat } = mockProvider((child, message) => {
+        methods.push(message.method);
+        if (message.method === 'session/prompt') {
+            assert.equal(message.params.sessionId, 'sample');
+            assert.equal(message.params.prompt[0].text, 'next');
+        }
+        const result = message.method === 'initialize'
+            ? { protocolVersion: 1, agentCapabilities: { loadSession: true } }
+            : message.method === 'session/load' ? {} : { stopReason: 'end_turn' };
+        child.send({ id: message.id, result });
+    });
+    const chat = new CopilotChat('synthetic', process.cwd(), () => {}, async () => undefined);
+    await chat.send('next', [], 'thread', '', '', process.cwd(), 'default', '', 'previous', '', 'sample');
+    chat.dispose();
+    assert.deepEqual(methods, ['initialize', 'session/load', 'session/prompt']);
+});
 
 test('Claude streams, answers permission prompts and resumes its own session', async () => {
     const events = [];
@@ -242,4 +271,141 @@ test('Copilot applies the saved approval mode when starting its ACP process', as
         await chat.initialize();
         chat.dispose();
     }
+});
+
+test('Copilot discovers once, reuses the blank session and checks effort after switching models', async () => {
+    const methods = [];
+    let model = 'small';
+    let level = 'low';
+    function configOptions() {
+        return [
+            { id: 'm', category: 'model', currentValue: model, type: 'select',
+                options: [{ options: [{ value: 'small' }, { value: 'large' }] }] },
+            { id: 'e', category: 'thought_level', currentValue: level, type: 'select',
+                options: model === 'large' ? [{ value: 'low' }, { value: 'high' }] : [{ value: 'low' }] },
+        ];
+    }
+    const { CopilotChat } = mockProvider((child, { id, method, params }) => {
+        methods.push(method);
+        let result;
+        if (method === 'initialize') result = { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+        if (method === 'session/new') result = { sessionId: 'demo', configOptions: configOptions() };
+        if (method === 'session/set_config_option') {
+            if (params.configId === 'm') model = params.value;
+            else level = params.value;
+            result = { configOptions: configOptions() };
+        }
+        if (method === 'session/prompt') result = { stopReason: 'end_turn' };
+        child.send({ id, result });
+    });
+    const events = [];
+    const chat = new CopilotChat('demo', process.cwd(), e => events.push(e), async () => undefined);
+    const [models] = await Promise.all([chat.listModels(), chat.listModels()]);
+    assert.equal(models[0].supportedReasoningEfforts.length, 1);
+    assert.equal(models[1].supportedReasoningEfforts, undefined);
+    await chat.send('example', [], 'thread', 'large', 'high', process.cwd());
+    assert.equal(level, 'high');
+    assert.deepEqual(methods, ['initialize', 'session/new', 'session/set_config_option', 'session/set_config_option', 'session/prompt']);
+    await chat.send('example', [], 'thread', 'large', 'unknown', process.cwd());
+    assert.match(events.at(-1).error, /esfuerzo/);
+    assert.equal(methods.filter(m => m === 'session/prompt').length, 1);
+    chat.dispose();
+});
+
+test('Claude discovers effort values and measures only the last main request including cache', async () => {
+    const events = [];
+    const { ClaudeChat } = mockProvider((child, message, args) => {
+        if (message.type === 'control_request') {
+            child.send({ type: 'control_response', response: { request_id: 'catalog', response: { models: [
+                { value: 'sample', supportsEffort: true, supportedEffortLevels: ['max'] },
+            ] } } });
+            return;
+        }
+        assert.equal(args[args.indexOf('--effort') + 1], 'max');
+        child.send({ type: 'assistant', message: { model: 'sample', usage: {
+            input_tokens: 4, cache_creation_input_tokens: 6, cache_read_input_tokens: 10 } } });
+        child.send({ type: 'assistant', parent_tool_use_id: 'child', message: { model: 'other', usage: { input_tokens: 70 } } });
+        child.send({ type: 'result', subtype: 'success', usage: { input_tokens: 99 }, modelUsage: { sample: { contextWindow: 100 } } });
+    });
+    const chat = new ClaudeChat('demo', e => events.push(e), async () => false);
+    assert.equal((await chat.listModels())[0].model, 'sample');
+    await chat.send('example', [], 'thread', 'sample', 'max', process.cwd());
+    const usage = events.find(e => e.type === 'usage');
+    assert.equal(usage.used, 20);
+    assert.equal(usage.size, 100);
+    assert.equal(usage.input, 99);
+    await chat.send('example', [], 'thread', 'sample', 'high', process.cwd());
+    assert.match(events.at(-1).error, /esfuerzo/);
+});
+
+test('catalog honors text-only sessions and account status exposes only the login', () => {
+    const { catalog, claudeWindow } = require('../src/capabilities');
+    const { copilotProfile } = require('../src/accounts');
+    const options = catalog('copilot', [{ model: 'demo', inputModalities: ['image'] }], {});
+    assert.equal(options.models[0].capabilities.images, false);
+    assert.equal(options.capabilities.resume, false);
+    assert.equal(catalog('codex', [{ inputModalities: ['text'] }]).models[0].capabilities.images, false);
+    assert.deepEqual(claudeWindow({ model: 'demo', usage: { input_tokens: 2 } }, { modelUsage: {} }), {});
+    assert.deepEqual(copilotProfile({ isAuthenticated: true, login: 'sample-user', extra: 'ignored' }),
+        { status: 'connected', account: 'sample-user' });
+    assert.equal(copilotProfile({ isAuthenticated: false }).status, 'signedOut');
+    assert.equal(copilotProfile({}).status, 'manual');
+});
+
+test('Codex rejects stale queued effort and unsupported default-model images before sending', async () => {
+    const { CodexChat } = require('../src/codex-chat');
+    const events = [];
+    const chat = Object.assign(Object.create(CodexChat.prototype), {
+        models: [{ model: 'text', isDefault: true, inputModalities: ['text'], supportedReasoningEfforts: [] }],
+        publish: event => events.push(event),
+    });
+    await chat.send('example', [], 'thread', 'text', 'high');
+    await chat.send('', ['data:image/png;base64,AAAA'], 'thread', '', '');
+    assert.deepEqual(events.map(event => event.type), ['done', 'done']);
+    assert.match(events[0].error, /esfuerzo/);
+    assert.match(events[1].error, /imágenes/);
+});
+
+test('Codex async questions use the matching live turn without granting tool permissions', async () => {
+    const { CodexChat } = require('../src/codex-chat');
+    const events = [];
+    const calls = [];
+    const chat = Object.assign(Object.create(CodexChat.prototype), {
+        active: true, threadId: 'demo', turnId: 'current', pending: new Map(),
+        publish: event => events.push(event),
+        request: async (method, params) => calls.push({ method, params }),
+    });
+    chat.receive(JSON.stringify({ method: 'item/completed', params: {
+        threadId: 'demo', turnId: 'current', item: { id: 'one', type: 'agentMessage', text: '',
+            delivery: 'async', questions: [{ title: 'Choose', options: ['First', 'Second'] }] },
+    } }));
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, 'async-question');
+    assert.equal(events[0].questions[0].options[1].label, 'Second');
+    assert.equal(await chat.answerQuestion('previous', 'First'), false);
+    assert.equal(await chat.answerQuestion('current', 'Second'), true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, 'turn/steer');
+    assert.equal(calls[0].params.expectedTurnId, 'current');
+    assert.equal(calls[0].params.input[0].text, 'Second');
+});
+
+test('Copilot retries unsupported tool setup without resending the user message', async () => {
+    const methods = [];
+    const { CopilotChat } = mockProvider((child, { id, method, params }) => {
+        methods.push(method);
+        if (method === 'initialize') child.send({ id, result: { protocolVersion: 1 } });
+        if (method === 'session/new') {
+            if (params.mcpServers.length) {
+                assert.equal(params.mcpServers[0].name, 'ai-core-questions');
+                child.send({ id, error: { code: -32602 } });
+            } else child.send({ id, result: { sessionId: 'sample' } });
+        }
+        if (method === 'session/prompt') child.send({ id, result: { stopReason: 'end_turn' } });
+    });
+    const chat = new CopilotChat('demo', process.cwd(), () => {}, () => undefined, 'default', () => undefined);
+    try {
+        await chat.send('example', [], 'thread', '', '', process.cwd());
+        assert.deepEqual(methods, ['initialize', 'session/new', 'session/new', 'session/prompt']);
+    } finally { chat.dispose(); }
 });

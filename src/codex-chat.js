@@ -1,3 +1,4 @@
+const { providerLimit } = require('./limits');
 const { spawn } = require('node:child_process');
 const { resolve } = require('node:path');
 const { createInterface } = require('node:readline');
@@ -52,7 +53,7 @@ class CodexChat {
             }, 15000);
             this.pending.set(id, (error, result) => {
                 clearTimeout(timeout);
-                if (error) reject(new Error('Request failed'));
+                if (error) reject(Object.assign(new Error('Request failed'), { limit: providerLimit(error) }));
                 else resolve(result);
             });
             this.write({ id, method, params });
@@ -80,7 +81,9 @@ class CodexChat {
             this.publish({ type: 'quota-update', limits: message.params.rateLimits });
         } else if (this.active && message.params?.threadId === this.threadId) {
             const { params } = message;
-            if (message.method === 'item/agentMessage/delta') {
+            if (message.method === 'error' && !params.willRetry) {
+                this.turnLimit = providerLimit(params.error);
+            } else if (message.method === 'item/agentMessage/delta') {
                 this.publish({ type: 'delta', item: params.itemId, text: params.delta });
             } else if (message.method === 'item/commandExecution/outputDelta' && typeof params.delta === 'string') {
                 this.publish({
@@ -93,17 +96,30 @@ class CodexChat {
                     label: 'Resumen de razonamiento', append: true, detail: params.delta,
                 });
             } else if (message.method === 'item/completed' && params.item?.type === 'agentMessage') {
-                this.publish({ type: 'reply', item: params.item.id, text: params.item.text });
+                const { id, text, questions } = params.item;
+                if (text || !questions?.length) this.publish({ type: 'reply', item: id, text: text || '' });
+                if (Array.isArray(questions) && questions.length && questions.length <= 32 &&
+                    questions.every(q => typeof q?.title === 'string' && q.title.trim()) &&
+                    (!this.turnId || this.turnId === params.turnId)) {
+                    this.publish({ type: 'async-question', item: id, turn: params.turnId,
+                        questions: questions.map(q => ({
+                            question: q.title, other: true,
+                            options: (Array.isArray(q.options) ? q.options : [])
+                                .filter(label => typeof label === 'string' && label.trim()).map(label => ({ label })),
+                        })) });
+                }
             } else if (message.method === 'turn/completed') {
                 const status = params.turn.status;
                 const info = params.turn.error?.codexErrorInfo;
                 const errorKind = typeof info === 'string' ? info : Object.keys(info ?? {})[0];
                 const connectionLost = ['responseStreamDisconnected', 'responseStreamConnectionFailed'].includes(errorKind);
                 const failure = connectionLost ? 'Se perdió la conexión con Codex.' : 'Codex no pudo completar la respuesta.';
-                this.finish(status === 'failed' ? failure : '', status === 'interrupted');
+                this.finish(status === 'failed' ? failure : '', status === 'interrupted',
+                    status === 'failed' ? providerLimit(params.turn.error) ?? this.turnLimit : undefined);
             } else if (message.method === 'thread/tokenUsage/updated') {
                 const usage = params.tokenUsage?.last;
-                if (usage) this.publish({ type: 'usage', input: usage.inputTokens, output: usage.outputTokens });
+                if (usage) this.publish({ type: 'usage', input: usage.inputTokens, output: usage.outputTokens,
+                    used: usage.totalTokens, size: params.tokenUsage.modelContextWindow });
             } else if (message.method === 'item/started' || message.method === 'item/completed') {
                 this.publishActivity(params.item, message.method === 'item/completed');
             } else if (message.method === 'serverRequest/resolved') {
@@ -212,7 +228,7 @@ class CodexChat {
 
     initialize() {
         this.initialization ??= this.request('initialize', {
-            clientInfo: { name: 'ai_core_vscode', title: 'AI-CORE', version: '0.1.0' },
+            clientInfo: { name: 'ai_core_vscode', title: 'AI-CORE', version: require('../package.json').version },
             capabilities: { experimentalApi: true },
         }).then(() => this.write({ method: 'initialized' }));
         return this.initialization;
@@ -281,7 +297,23 @@ class CodexChat {
 
     async send(text, images, conversation, model, effort, cwd, permissionMode = 'manual', context, prior, instructions, storedThreadId) {
         if (this.active || this.closed) return;
+        if (!this.models && (model || effort || images.length)) {
+            this.active = true;
+            try { await this.listModels(); } finally { this.active = false; }
+        }
+        const selectedModel = this.models?.find(entry => model ? entry.model === model : entry.isDefault);
+        if (this.closed || (model && !selectedModel) ||
+            (effort && !selectedModel?.supportedReasoningEfforts?.some(entry => entry.reasoningEffort === effort))) {
+            this.publish({ type: 'done', error: 'Revisa la conexión, el modelo y el esfuerzo disponibles en Codex.' });
+            return;
+        }
+        const modes = selectedModel?.inputModalities;
+        if (images.length && modes?.length && !modes.includes('image')) {
+            this.publish({ type: 'done', error: 'El modelo de Codex seleccionado no admite imágenes.' });
+            return;
+        }
         this.agentStates = new Map();
+        this.turnLimit = undefined;
         this.active = true;
         this.publish({ type: 'sent', text, images });
         try {
@@ -302,22 +334,31 @@ class CodexChat {
             const input = images.map(url => ({ type: 'image', url }));
             const message = [!hadThread && prior, context, text].filter(Boolean).join('\n\n');
             if (message) input.unshift({ type: 'text', text: message, text_elements: [] });
-            const selectedModel = this.models?.find(entry => entry.model === model);
             const result = await this.request('turn/start', {
                 threadId: this.threadId,
                 input,
                 ...permissionModes[permissionMode],
-                ...(selectedModel && { model }),
+                ...(model && selectedModel && { model }),
                 ...(selectedModel?.supportedReasoningEfforts?.some(entry => entry.reasoningEffort === effort) && { effort }),
             });
             if (this.active) {
                 this.turnId = result.turn.id;
                 if (this.stopRequested) await this.interrupt();
             }
-        } catch {
-            this.finish('Could not send the message to Codex. Check the connection in Setup and try again.');
+        } catch (error) {
+            this.finish('No se pudo enviar el mensaje a Codex. Comprueba la conexión.', false, error.limit);
             if (!this.threadId) this.dispose();
         }
+    }
+
+    async answerQuestion(turn, text) {
+        if (!this.active || !turn || turn !== this.turnId || this.stopRequested ||
+            typeof text !== 'string' || !text.trim() || text.length > 20000) return false;
+        await this.request('turn/steer', {
+            threadId: this.threadId, expectedTurnId: turn,
+            input: [{ type: 'text', text, text_elements: [] }],
+        });
+        return true;
     }
 
     async startThread(cwd = this.cwd, instructions) {
@@ -342,7 +383,7 @@ class CodexChat {
         }
     }
 
-    finish(error = '', interrupted = false) {
+    finish(error = '', interrupted = false, limit) {
         if (!this.active) return;
         this.active = false;
         this.turnId = undefined;
@@ -351,7 +392,7 @@ class CodexChat {
         this.interactions.clear();
         this.fileChanges.clear();
         const parallelWork = [...this.agentStates.values()].some(status => ['pendingInit', 'running'].includes(status));
-        this.publish({ type: 'done', error, interrupted, parallelWork });
+        this.publish({ type: 'done', error, interrupted, parallelWork, ...(limit && { limit }) });
     }
 
     dispose() {
@@ -361,6 +402,8 @@ class CodexChat {
         for (const complete of this.pending.values()) complete(true);
         this.pending.clear();
         this.output.close();
+        this.child.stdin.destroy();
+        this.child.stdout.destroy();
         this.child.kill();
     }
 }

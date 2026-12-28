@@ -1,11 +1,52 @@
+const { claudeWindow, selectConfig } = require('./capabilities');
+const { providerLimit } = require('./limits');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 
 const claudeModes = new Set(['default', 'plan', 'acceptEdits', 'auto', 'bypassPermissions']);
 const claudeModels = ['sonnet', 'opus', 'haiku'].map(model => ({
     model, displayName: model[0].toUpperCase() + model.slice(1),
-    supportedReasoningEfforts: ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort })),
+    supportedReasoningEfforts: model === 'haiku' ? [] : ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort })),
 }));
+
+// Ask the CLI for its own model catalog without submitting a prompt or saving a session.
+function discoverClaudeModels(executable, cwd) {
+    return new Promise(resolve => {
+        const child = spawn(executable, ['-p', '--verbose', '--input-format', 'stream-json',
+            '--output-format', 'stream-json', '--no-session-persistence'], {
+            cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+        });
+        let settled = false;
+        const timer = setTimeout(finish, 8000);
+        const output = readMessages(child, message => {
+            const reply = message.response;
+            if (message.type !== 'control_response' || reply?.request_id !== 'catalog') return;
+            const options = reply.response?.models;
+            if (!Array.isArray(options)) return finish();
+            const models = options.filter(item => typeof item?.value === 'string' && item.value && !item.value.startsWith('-'))
+                .map(item => ({
+                    model: item.value, displayName: item.displayName || item.value, isDefault: item.value === 'default',
+                    supportedReasoningEfforts: item.supportsEffort && Array.isArray(item.supportedEffortLevels)
+                        ? item.supportedEffortLevels.filter(level => /^[a-z0-9_-]+$/i.test(level) && typeof level === 'string')
+                            .map(reasoningEffort => ({ reasoningEffort })) : [],
+                }));
+            finish(models);
+        });
+        function finish(models) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            output.close();
+            child.kill();
+            resolve(Array.isArray(models) && models.length ? models : claudeModels);
+        }
+        child.once('error', finish);
+        child.once('close', finish);
+        child.stdin.on('error', finish);
+        child.stdin.end(JSON.stringify({ type: 'control_request', request_id: 'catalog',
+            request: { subtype: 'initialize', hooks: null } }) + '\n');
+    });
+}
 
 function imageInput(url) {
     const [header, data] = url.split(',', 2);
@@ -23,7 +64,8 @@ function readMessages(child, receive) {
 }
 
 class ClaudeChat {
-    constructor(executable, publish, requestPermission) {
+    constructor(executable, publish, requestPermission, cwd) {
+        this.cwd = cwd;
         this.executable = executable;
         this.requestPermission = requestPermission;
         this.publish = publish;
@@ -31,7 +73,10 @@ class ClaudeChat {
         this.quotaWindows = new Map();
     }
 
-    async listModels() { return claudeModels; }
+    async listModels() {
+        this.models = await discoverClaudeModels(this.executable, this.cwd);
+        return this.models;
+    }
 
     readQuota() {
         return [...this.quotaWindows.values()].filter(window => !window.resetsAt || window.resetsAt > Date.now() / 1000);
@@ -52,17 +97,27 @@ class ClaudeChat {
         }
     }
 
-    async send(text, images, conversation, model, effort, cwd, mode, context, prior, instructions) {
+    async send(text, images, conversation, model, effort, cwd, mode, context, prior, instructions, resumeId) {
         if (this.active || this.closed) return;
+        if (!this.models && (effort || (model && !claudeModels.some(entry => entry.model === model)))) {
+            this.active = true;
+            try { await this.listModels(); } finally { this.active = false; }
+            if (this.closed) return;
+        }
+        const selected = (this.models ?? claudeModels).find(entry => model ? entry.model === model : entry.isDefault);
+        if ((model && !selected) || (effort && !selected?.supportedReasoningEfforts.some(item => item.reasoningEffort === effort))) {
+            this.publish({ type: 'done', error: 'Revisa el modelo y el esfuerzo disponibles en Claude Code.' });
+            return;
+        }
         this.active = true;
         this.publish({ type: 'sent', text, images });
-        const session = this.sessions.get(conversation);
+        const session = this.sessions.get(conversation) ?? (resumeId ? { id: resumeId, cwd } : undefined);
         const args = ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
             '--include-partial-messages', '--permission-prompt-tool', 'stdio'];
         if (instructions) args.push('--append-system-prompt', instructions);
         if (session) args.push('--resume', session.id);
-        if (claudeModels.some(entry => entry.model === model)) args.push('--model', model);
-        if (['low', 'medium', 'high'].includes(effort)) args.push('--effort', effort);
+        if (model && !selected.isDefault) args.push('--model', model);
+        if (effort) args.push('--effort', effort);
         if (claudeModes.has(mode)) args.push('--permission-mode', mode);
         else args.push('--permission-mode', 'default');
         const content = images.map(url => {
@@ -77,6 +132,8 @@ class ClaudeChat {
         });
         this.child = child;
         let result;
+        let lastRequest;
+        let limit;
         let stopped = false;
         let truncated = false;
         let item = 'claude-0';
@@ -89,16 +146,26 @@ class ClaudeChat {
             }
             if (message.type === 'system' && message.subtype === 'init' && typeof message.session_id === 'string') {
                 this.sessions.set(conversation, { id: message.session_id, cwd: session?.cwd ?? cwd });
+                this.publish({ type: 'session-id', id: message.session_id });
             } else if (message.type === 'rate_limit_event') {
-                this.updateQuota(message.rate_limit_info);
+                const info = message.rate_limit_info;
+                if (info?.status === 'rejected') limit = providerLimit({
+                    code: ['five_hour', 'seven_day'].includes(info.rateLimitType) ? 'quota_exhausted' : 'rate_limit', resetsAt: info.resetsAt,
+                });
+                this.updateQuota(info);
                 this.publish({ type: 'quota-update' });
             } else if (message.type === 'stream_event') {
                 const event = message.event;
                 if (event?.delta?.stop_reason === 'max_tokens') truncated = true;
-                if (event?.type === 'message_start') item = 'claude-' + ++itemIndex;
+                if (event?.type === 'message_start') {
+                    item = 'claude-' + ++itemIndex;
+                    if (!message.parent_tool_use_id) lastRequest = event.message;
+                }
                 if (event?.delta?.type === 'text_delta') this.publish({ type: 'delta', item, text: event.delta.text });
             } else if (message.type === 'assistant') {
+                if (!message.parent_tool_use_id && message.message?.usage?.input_tokens != null) lastRequest = message.message;
                 const blocks = message.message?.content ?? [];
+                if (message.error) limit ??= providerLimit({ code: message.error, message: blocks.map(b => b.text).join(' ') });
                 const response = blocks.filter(block => block.type === 'text').map(block => block.text).join('\n\n');
                 if (response) this.publish({ type: 'reply', item, text: response });
                 for (const block of blocks.filter(block => block.type === 'tool_use')) {
@@ -120,8 +187,8 @@ class ClaudeChat {
             } else if (message.type === 'result') {
                 result = message;
                 child.stdin.end();
-                if (result.usage || typeof result.total_cost_usd === 'number') this.publish({
-                    type: 'usage', input: result.usage?.input_tokens, output: result.usage?.output_tokens,
+                if (result.modelUsage || result.usage || typeof result.total_cost_usd === 'number') this.publish({
+                    type: 'usage', ...claudeWindow(lastRequest, result), input: result.usage?.input_tokens, output: result.usage?.output_tokens,
                     cost: result.total_cost_usd,
                 });
             }
@@ -138,9 +205,12 @@ class ClaudeChat {
         this.child = undefined;
         this.cancel = undefined;
         this.active = false;
+        if (result?.is_error || result?.subtype !== 'success') {
+            limit ??= providerLimit(result?.result) ?? providerLimit(result?.errors?.join?.(' '));
+        } else limit = undefined;
         truncated ||= result?.subtype === 'error_max_turns';
         this.publish({
-            type: 'done', interrupted: stopped, cancellationUnconfirmed: stopped, truncated,
+            type: 'done', interrupted: stopped, cancellationUnconfirmed: stopped, truncated, ...(!stopped && limit && { limit }),
             error: stopped || truncated || (result && !result.is_error && result.subtype === 'success')
                 ? '' : !result ? 'Se cerró la conexión con Claude Code antes de recibir el resultado.' :
                     'Claude Code no completó la respuesta. Comprueba el CLI, la sesión y los permisos.',
@@ -152,8 +222,9 @@ class ClaudeChat {
         let response = { behavior: 'deny', message: 'Permission denied.' };
         if (request?.subtype === 'can_use_tool') {
             try {
-                if (await this.requestPermission(request, signal)) {
-                    response = { behavior: 'allow', updatedInput: request.input };
+                const choice = await this.requestPermission(request, signal);
+                if (choice) {
+                    response = { behavior: 'allow', updatedInput: choice === true ? request.input : choice };
                 }
             } catch {}
         }
@@ -178,12 +249,19 @@ const copilotApprovalFlags = new Map([
 ]);
 
 class CopilotChat {
-    constructor(executable, cwd, publish, requestPermission, approvalMode = 'default') {
+    constructor(executable, cwd, publish, requestPermission, approvalMode = 'default', askUser) {
+        if (askUser) {
+            this.questionBridge = require('./question-tool').createQuestionBridge((channel, input, signal) => {
+                if (!channel || this.turn?.session?.questionChannel !== channel || this.turn.stopped) return;
+                return askUser(input, signal);
+            });
+        }
         this.publish = publish;
         this.requestPermission = requestPermission;
         this.sessions = new Map();
         this.pending = new Map();
         this.sequence = 0;
+        this.cwd = cwd;
         this.approvalMode = approvalMode;
         this.child = spawn(executable, ['--acp', '--stdio', ...(copilotApprovalFlags.get(approvalMode) ?? [])], {
             cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
@@ -208,7 +286,7 @@ class CopilotChat {
             }, timeout);
             this.pending.set(id, (error, result) => {
                 clearTimeout(timer);
-                if (error) reject(new Error('Copilot request failed'));
+                if (error) reject(Object.assign(new Error('Copilot request failed'), { limit: providerLimit(error), invalidParams: error.code === -32602 }));
                 else resolve(result);
             });
             this.write({ id, method, params });
@@ -277,36 +355,82 @@ class CopilotChat {
         this.initialization ??= this.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
         const result = await this.initialization;
         if (result.protocolVersion !== 1) throw new Error('Unsupported Copilot ACP version');
-        return result.agentCapabilities ?? {};
+        this.capabilities = result.agentCapabilities ?? {};
+        return this.capabilities;
+    }
+
+    async openSession(cwd, sessionId) {
+        const channel = this.questionBridge && require('node:crypto').randomUUID();
+        const mcpServers = channel ? await this.questionBridge.config(channel) : [];
+        const method = sessionId ? 'session/load' : 'session/new';
+        const params = { cwd, mcpServers, ...(sessionId && { sessionId }) };
+        try {
+            const session = await this.request(method, params);
+            return { ...session, questionChannel: mcpServers.length ? channel : undefined };
+        } catch (error) {
+            // Retry rejected session setup only. Never replay a prompt or a timed-out request.
+            if (!error.invalidParams || error.limit || !mcpServers.length || this.closed) throw error;
+            return this.request(method, { ...params, mcpServers: [] });
+        }
     }
 
     async getSession(conversation, cwd) {
         let session = this.sessions.get(conversation);
         if (!session) {
-            session = await this.request('session/new', { cwd, mcpServers: [] });
+            const fresh = cwd === this.cwd && this.freshSession;
+            if (fresh) this.freshSession = undefined;
+            session = await (fresh || this.openSession(cwd));
             this.sessions.set(conversation, session);
         }
         return session;
     }
 
-    async listModels() { return this.models ?? []; }
-
-    modelOptions(session) {
-        const config = session.configOptions?.find(option => option.category === 'model' && option.type === 'select');
-        if (config) {
-            const values = config.options.flatMap(option => option.options ?? [option]);
-            return { config, models: values.map(option => ({ model: option.value, displayName: option.name })) };
+    async listModels() {
+        await this.initialize();
+        if (this.models || this.active) return this.models ?? [];
+        // Reuse the empty session for the first new chat. Never alias a resumed conversation.
+        const pending = this.freshSession ??= this.openSession(this.cwd);
+        try {
+            const session = await pending;
+            return this.models ??= this.modelOptions(session).models;
+        } catch (error) {
+            if (this.freshSession === pending) this.freshSession = undefined;
+            throw error;
         }
-        return { models: (session.models?.availableModels ?? []).map(option => ({
-            model: option.modelId, displayName: option.name,
-        })) };
     }
 
-    async send(text, images, conversation, model, effort, cwd, mode, context, prior) {
+    modelOptions(session) {
+        const { config, values } = selectConfig(session, 'model');
+        const thought = selectConfig(session, 'thought_level');
+        const current = config?.currentValue ?? session.models?.currentModelId;
+        const entries = config ? values : (session.models?.availableModels ?? []).map(item =>
+            ({ value: item.modelId, name: item.name }));
+        const models = entries.map(({ value, name }) => ({
+            model: value, displayName: name, isDefault: value === current,
+            ...(value === current && {
+                defaultReasoningEffort: thought.config?.currentValue,
+                supportedReasoningEfforts: thought.values.map(item => ({
+                    reasoningEffort: item.value, label: item.name,
+                })),
+            }),
+        }));
+        return { config, models };
+    }
+
+    async configure(session, config, value) {
+        const result = await this.request('session/set_config_option', {
+            sessionId: session.sessionId, configId: config.id, value,
+        });
+        session.configOptions = result.configOptions;
+        return selectConfig(session, config.category).config?.currentValue === value;
+    }
+
+    async send(text, images, conversation, model, effort, cwd, mode, context, prior, instructions, resumeId) {
         if (this.active || this.closed) return;
         this.active = true;
         const turn = this.turn = { item: 'copilot-0', sequence: 0 };
         let error = '';
+        let limit;
         let truncated = false;
         try {
             const capabilities = await this.initialize();
@@ -315,35 +439,51 @@ class CopilotChat {
                 this.publish({ type: 'done', error: 'Esta versión de Copilot ACP no admite imágenes.' });
                 return;
             }
+            if (resumeId && capabilities.loadSession && !this.sessions.has(conversation)) {
+                try {
+                    const loaded = await this.openSession(cwd, resumeId);
+                    this.sessions.set(conversation, { ...loaded, sessionId: resumeId });
+                } catch {
+                    // A removed session falls back to the local transcript in a fresh session.
+                }
+            }
             const hadSession = this.sessions.has(conversation);
             const session = await this.getSession(conversation, cwd);
             if (turn.stopped) return;
             turn.sessionId = session.sessionId;
             turn.session = session;
             const { config, models } = this.modelOptions(session);
-            this.models = models;
-            this.publish({ type: 'models', models });
-            if (model && models.some(entry => entry.model === model)) {
-                if (config && model !== config.currentValue) {
-                    const result = await this.request('session/set_config_option', {
-                        sessionId: turn.sessionId, configId: config.id, value: model,
-                    });
-                    session.configOptions = result.configOptions;
-                } else if (!config && model !== session.models?.currentModelId) {
-                    await this.request('session/set_model', { sessionId: turn.sessionId, modelId: model });
-                    session.models.currentModelId = model;
-                }
+            const unavailable = () => {
+                error = 'Copilot no admite el modelo o esfuerzo seleccionado en esta sesión. Revisa las opciones.';
+                this.publish({ type: 'models', models: this.models = this.modelOptions(session).models });
+            };
+            if (model && !models.some(entry => entry.model === model)) return unavailable();
+            if (model && config && model !== config.currentValue) {
+                if (!await this.configure(session, config, model)) return unavailable();
+            } else if (model && !config && model !== session.models?.currentModelId) {
+                await this.request('session/set_model', { sessionId: turn.sessionId, modelId: model });
+                session.models.currentModelId = model;
             }
             if (turn.stopped) return;
+            if (effort) {
+                const thought = selectConfig(session, 'thought_level');
+                if (!thought.values.some(item => item.value === effort)) return unavailable();
+                if (thought.config.currentValue !== effort &&
+                    !await this.configure(session, thought.config, effort)) return unavailable();
+            }
+            this.models = this.modelOptions(session).models;
+            this.publish({ type: 'models', models: this.models });
+            if (turn.stopped) return;
             const prompt = images.map(url => ({ type: 'image', ...imageInput(url) }));
-            const message = [!hadSession && prior, context, text].filter(Boolean).join('\n\n');
+            const message = [!hadSession && instructions, !hadSession && prior, context, text].filter(Boolean).join('\n\n');
             if (message) prompt.unshift({ type: 'text', text: message });
-            this.publish({ type: 'sent', text, images });
+            this.publish({ type: 'sent', text, images, resumeId: session.sessionId });
             const result = await this.request('session/prompt', { sessionId: turn.sessionId, prompt }, 30 * 60 * 1000);
             truncated = ['max_tokens', 'max_turn_requests'].includes(result.stopReason);
             if (result.stopReason === 'cancelled') turn.stopped = true;
             if (result.stopReason === 'refusal') error = 'Copilot rechazó la solicitud.';
-        } catch {
+        } catch (failure) {
+            if (!turn.stopped) limit = failure.limit;
             if (turn.stopped) turn.cancellationUnconfirmed = true;
             else error = this.closed ? 'Se perdió la conexión con Copilot CLI.' :
                 'Copilot no completó la solicitud. Comprueba la conexión y la sesión de Copilot CLI.';
@@ -352,7 +492,7 @@ class CopilotChat {
             this.turn = undefined;
             this.active = false;
             if (!turn.rejected) this.publish({ type: 'done', interrupted: !!turn.stopped,
-                cancellationUnconfirmed: turn.cancellationUnconfirmed, truncated, error });
+                cancellationUnconfirmed: turn.cancellationUnconfirmed, truncated, error, ...(limit && { limit }) });
         }
     }
 
@@ -368,6 +508,7 @@ class CopilotChat {
         this.closed = true;
         for (const complete of this.pending.values()) complete(true);
         this.pending.clear();
+        this.questionBridge?.dispose();
         this.output.close();
         this.child.kill();
     }

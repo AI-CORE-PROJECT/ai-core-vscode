@@ -4,7 +4,7 @@ AI-CORE for VS Code is a sidebar extension that gives Codex, Claude Code and Git
 
 ## Current functionality
 
-Choose a provider and manage its account in **Ajustes ? Cuenta**. The chat supports incremental responses, cancellation, retries, branching, optional local history, attachments, selected editor text and Markdown export. See the [chat guide](features/chat.md) for provider differences.
+Choose a provider and manage its account in **Ajustes → Cuenta**. The chat supports incremental responses, cancellation, retries, branching, optional local history, attachments, selected editor text and Markdown export. See the [chat guide](features/chat.md) for provider differences.
 
 The extension loads from [package.json](../package.json). The [extension host](../src/extension.js) connects the [Webview](../media/chat.js) to provider processes. The [provider tests](../test/provider-chat.test.js) exercise those processes through synthetic protocol messages.
 

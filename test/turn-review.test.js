@@ -19,7 +19,7 @@ test('consolidated review identifies available, truncated and missing change con
 test('file review merges filesystem observations with confirmed provider edits', () => {
     const fs = require('node:fs');
     const vm = require('node:vm');
-    const source = fs.readFileSync(require('node:path').join(__dirname, '../media/chat.js'), 'utf8');
+    const source = fs.readFileSync(require('node:path').join(__dirname, '../media/review.js'), 'utf8');
     const collect = vm.runInNewContext(source.slice(source.indexOf('function collectChangedFiles('),
         source.indexOf('function currentFileReview(')) + '\ncollectChangedFiles');
     const changes = [
@@ -68,13 +68,17 @@ test('turn review opens a native multi-file diff against Git HEAD', async () => 
     await review({ action: 'diff', files: paths.map(path => ({ path })) });
     assert.equal(calls[0][0], 'vscode.changes');
     assert.deepEqual(calls[0][2], changes.map(({ uri }) => [uri, { ...uri, scheme: 'git', ref: 'HEAD' }, uri]));
+    await review({ action: 'file', path: 'second.js', files: [{ path: 'second.js', resolvedPath: paths[1] }] });
+    assert.equal(calls[1][0], 'vscode.diff');
+    assert.deepEqual(calls[1][1], { ...changes[1].uri, scheme: 'git', ref: 'HEAD' });
+    assert.deepEqual(calls[1][2], changes[1].uri);
 });
 
 test('file review omits totals for binary files or incomplete line counts', () => {
     const { readFileSync } = require('node:fs');
     const { join } = require('node:path');
     const vm = require('node:vm');
-    const source = readFileSync(join(__dirname, '../media/chat.js'), 'utf8');
+    const source = readFileSync(join(__dirname, '../media/review.js'), 'utf8');
     const counts = vm.runInNewContext(source.slice(source.indexOf('function reviewLineCounts('),
         source.indexOf('function setReviewLineCounts(')) + '\nreviewLineCounts');
     assert.equal(counts([{ added: 12, removed: 3 }, { added: 8, removed: 5 }]).added, 20);

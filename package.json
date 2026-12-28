@@ -3,7 +3,10 @@
   "displayName": "AI-CORE",
   "description": "A unified AI agent workspace for VS Code, powered by AI-CORE.",
   "publisher": "ai-core",
-  "version": "0.1.1",
+  "version": "0.3.0",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/AI-CORE-PROJECT/ai-core-vscode.git" },
+  "files": ["src/*.js", "media/*.js", "media/chat.css", "media/ai-core.svg", "media/ai-core-activity.svg", "docs/**/*.md", "LICENSE"],
   "private": true,
   "engines": {
     "vscode": "^1.100.0"
@@ -15,22 +18,47 @@
     "ui"
   ],
   "main": "./src/extension.js",
+  "activationEvents": ["onStartupFinished"],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false
     }
   },
   "scripts": {
-    "check": "node --check src/extension.js && node --check src/accounts.js && node --check media/chat.js && node --check src/codex-chat.js && node --check src/provider-chat.js && node --check src/turn-review.js",
-    "test": "node --test"
+    "check": "node --check src/extension.js && node --check src/accounts.js && node --check media/language.js && node --check media/chat.js && node --check src/codex-chat.js && node --check src/provider-chat.js && node --check src/turn-review.js && node --check src/link-preview.js && node --check src/checkpoints.js && node --check media/context.js && node --check media/session.js && node --check media/queue.js && node --check media/markdown.js && node --check media/review.js && node --check media/notices.js && node --check src/interaction.js && node --check src/limits.js && node --check src/capabilities.js && node --check media/search.js && node --check media/file-icons.js && node --check src/file-icons.js && node --check src/question-tool.js",
+    "test": "node --test",
+    "test:vscode": "node integration/run.js",
+    "test:providers": "node integration/providers.js"
   },
   "contributes": {
+    "commands": [
+      { "command": "aiCore.addFileToChat", "title": "Añadir archivo al chat de AI-CORE" },
+      { "command": "aiCore.addFileToChat.en", "title": "Add file to AI-CORE chat" },
+      { "command": "aiCore.addFileToChat.zh-CN", "title": "将文件添加到 AI-CORE 聊天" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "aiCore.addFileToChat", "when": "aiCore.resolvedLanguage == es && isWorkspaceTrusted && (resourceScheme == file || resourceScheme == vscode-remote || resourceScheme == untitled)", "group": "ai-core" },
+        { "command": "aiCore.addFileToChat.en", "when": "aiCore.resolvedLanguage == en && isWorkspaceTrusted && (resourceScheme == file || resourceScheme == vscode-remote || resourceScheme == untitled)", "group": "ai-core" },
+        { "command": "aiCore.addFileToChat.zh-CN", "when": "aiCore.resolvedLanguage == zh-CN && isWorkspaceTrusted && (resourceScheme == file || resourceScheme == vscode-remote || resourceScheme == untitled)", "group": "ai-core" }
+      ],
+      "explorer/context": [
+        { "command": "aiCore.addFileToChat", "when": "aiCore.resolvedLanguage == es && isWorkspaceTrusted && !explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)", "group": "ai-core" },
+        { "command": "aiCore.addFileToChat.en", "when": "aiCore.resolvedLanguage == en && isWorkspaceTrusted && !explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)", "group": "ai-core" },
+        { "command": "aiCore.addFileToChat.zh-CN", "when": "aiCore.resolvedLanguage == zh-CN && isWorkspaceTrusted && !explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)", "group": "ai-core" }
+      ],
+      "commandPalette": [
+        { "command": "aiCore.addFileToChat", "when": "aiCore.resolvedLanguage == es" },
+        { "command": "aiCore.addFileToChat.en", "when": "aiCore.resolvedLanguage == en" },
+        { "command": "aiCore.addFileToChat.zh-CN", "when": "aiCore.resolvedLanguage == zh-CN" }
+      ]
+    },
     "viewsContainers": {
       "activitybar": [
         {
           "id": "ai-core",
           "title": "AI-CORE CHAT",
-          "icon": "media/ai-core.svg"
+          "icon": "media/ai-core-activity.svg"
         }
       ]
     },
@@ -46,11 +74,25 @@
     "configuration": {
       "title": "AI-CORE",
       "properties": {
+        "aiCore.turnStatusInTitle": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "description": "Show pending approvals and unread turn results in the AI-CORE view title."
+        },
+        "aiCore.interfaceLanguage": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["auto", "es", "en", "zh-CN"],
+          "enumItemLabels": ["Auto (VS Code)", "Español", "English", "简体中文"],
+          "default": "auto",
+          "description": "AI-CORE interface language · Idioma de la interfaz · 界面语言"
+        },
         "aiCore.turnNotifications": {
           "type": "string",
           "scope": "application",
           "enum": ["always", "background", "off"],
-          "default": "always",
+          "default": "off",
           "description": "Show VS Code notifications when turns end. Background mode requires an unfocused VS Code window and a turn lasting at least 15 seconds."
         },
         "aiCore.codexExecutable": {

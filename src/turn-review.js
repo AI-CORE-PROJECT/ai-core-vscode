@@ -1,3 +1,4 @@
+const { uiText } = require('../media/language');
 const { randomUUID } = require('node:crypto');
 const { basename, isAbsolute, relative, resolve, sep } = require('node:path');
 const { realpath, readFile, stat } = require('node:fs/promises');
@@ -8,7 +9,9 @@ function canRevert(file) {
         !file.oldText.includes('\0') && !file.newText.includes('\0');
 }
 
-async function revertChanges(vscode, files, canEdit) {
+async function revertChanges(vscode, files, canEdit, redo = false) {
+    const action = redo ? uiText('Rehacer') : uiText('Revertir');
+    if (redo) files = files.map(file => ({ ...file, oldText: file.newText, newText: file.oldText }));
     if (!files.every(canRevert)) throw new Error('Missing verified snapshots');
     async function checkedDocument(file) {
         const path = await realpath(file.path);
@@ -18,24 +21,25 @@ async function revertChanges(vscode, files, canEdit) {
         const rel = relative(await realpath(folder.uri.fsPath), path);
         if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) throw new Error('Outside the workspace');
         const metadata = await stat(path);
-        if (!metadata.isFile() || metadata.size > 48000) throw new Error('Not a small text file');
+        if (!metadata.isFile() || metadata.size > require('./checkpoints').limit) throw new Error('Not a small text file');
         const disk = await readFile(path, 'utf8');
         const document = await vscode.workspace.openTextDocument(uri);
-        if (disk !== file.newText || document.isDirty || document.getText() !== file.newText) {
+        const unsavedTransition = document.isDirty && disk === file.oldText;
+        if ((!unsavedTransition && (disk !== file.newText || document.isDirty)) || document.getText() !== file.newText) {
             throw new Error('File changed after the turn');
         }
         return document;
     }
 
-    const answer = await vscode.window.showWarningMessage('Revertir los cambios del turno', {
+    const answer = await vscode.window.showWarningMessage(action + uiText(' los cambios del turno'), {
         modal: true, detail: files.map(file => file.path).join('\n') +
-            '\n\nSe restaurar\u00e1 el texto anterior en el editor para que puedas revisarlo antes de guardar.',
-    }, 'Revertir');
-    if (answer !== 'Revertir') return;
+            uiText('\n\nSe aplicará la versión seleccionada en el editor para que puedas revisarlo antes de guardar.'),
+    }, action);
+    if (answer !== action) return;
     if (!canEdit()) throw new Error('Editing unavailable');
     const documents = await Promise.all(files.map(checkedDocument));
     if (new Set(documents.map(document => document.uri.toString())).size !== files.length ||
-        documents.some((document, index) => document.isDirty || document.getText() !== files[index].newText)) {
+        documents.some((document, index) => document.getText() !== files[index].newText)) {
         throw new Error('File changed after the turn');
     }
     const edits = new vscode.WorkspaceEdit();
@@ -45,32 +49,32 @@ async function revertChanges(vscode, files, canEdit) {
     }
     if (!canEdit() || !await vscode.workspace.applyEdit(edits)) throw new Error('Could not apply undo');
     await vscode.window.showTextDocument(documents[0], { preview: false }).catch(() => undefined);
-    void vscode.window.showInformationMessage('Texto anterior restaurado en el editor. Revisa y guarda los ficheros.');
-    return files.map(file => file.path);
+    void vscode.window.showInformationMessage(uiText('Cambios aplicados en el editor. Revisa y guarda los ficheros.'));
+    return files.map(file => file.originalPath ?? file.path);
 }
 
 
 const scheme = 'ai-core-turn-diff';
 
 function reviewDocument(files, turn, time) {
-    const title = 'Cambios del turno' + (Number.isSafeInteger(turn) && turn >= 0 ? ' (registro ' + (turn + 1) + ')' : '');
-    const lines = [title, 'Ficheros: ' + files.length];
+    const title = uiText('Cambios del turno') + (Number.isSafeInteger(turn) && turn >= 0 ? uiText(' (registro ') + (turn + 1) + ')' : '');
+    const lines = [title, uiText('Ficheros: ') + files.length];
     if (files.every(file => Number.isFinite(file.added) && Number.isFinite(file.removed))) {
         lines.push('+' + files.reduce((total, file) => total + file.added, 0) +
             ' / -' + files.reduce((total, file) => total + file.removed, 0));
     }
     if (Number.isFinite(time) && Math.abs(time) <= 8640000000000000) lines.push(new Date(time).toISOString());
-    lines.push('Captura del turno. Las ediciones posteriores del disco pueden diferir.', '', 'Ficheros del turno:');
+    lines.push(uiText('Captura del turno. Las ediciones posteriores del disco pueden diferir.'), '', uiText('Ficheros del turno:'));
     for (const file of files) lines.push('  ' + file.path);
     for (const file of files) {
         lines.push('', '=== ' + file.path + ' ===');
-        if (file.truncated) lines.push('Captura truncada por el proveedor o por AI-CORE.');
-        if (file.binary) lines.push('Archivo binario: no hay un diff de texto.');
+        if (file.truncated) lines.push(uiText('Captura truncada por el proveedor o por AI-CORE.'));
+        if (file.binary) lines.push(uiText('Archivo binario: no hay un diff de texto.'));
         else if (file.patches?.length) lines.push(...file.patches);
         else if (typeof file.oldText === 'string' && typeof file.newText === 'string') {
-            lines.push('--- Antes', file.oldText, '+++ Despu\u00e9s', file.newText);
+            lines.push(uiText('--- Antes'), file.oldText, uiText('+++ Despu\u00e9s'), file.newText);
         } else {
-            lines.push('El proveedor no entreg\u00f3 un diff de texto para este fichero.');
+            lines.push(uiText('El proveedor no entreg\u00f3 un diff de texto para este fichero.'));
         }
     }
     return lines.join('\n');
@@ -97,15 +101,20 @@ function registerTurnReview(vscode, context, openFileLink) {
     const emptyBefore = new Set([1, 7, 9]); // Added, untracked, intent to add.
     const emptyAfter = new Set([2, 6]); // Deleted in the index or working tree.
 
-    async function gitChanges() {
-        const extension = vscode.extensions.getExtension('vscode.git');
+    async function gitChanges(refreshFile) {
+        const extension = vscode.extensions?.getExtension('vscode.git');
         if (!extension) return [];
         try {
             const git = (await extension.activate()).getAPI(1);
+            if (refreshFile) {
+                const uri = await workspaceFile(refreshFile).catch(() => undefined);
+                const repository = uri && git.getRepository?.(uri);
+                if (repository?.status) await repository.status();
+            }
             return git.repositories.flatMap(repository => {
                 const state = repository.state;
                 return [state.mergeChanges, state.workingTreeChanges, state.untrackedChanges, state.indexChanges]
-                    .flat().map(change => ({ git, change }));
+                    .flat().filter(change => change?.uri).map(change => ({ git, change }));
             });
         } catch {
             return [];
@@ -113,9 +122,10 @@ function registerTurnReview(vscode, context, openFileLink) {
     }
 
     function gitPair(file, changes) {
-        const paths = isAbsolute(file.path) ? [resolve(file.path)] : (vscode.workspace.workspaceFolders ?? [])
-            .filter(folder => folder.uri.scheme === 'file').map(folder => resolve(folder.uri.fsPath, file.path));
-        const matches = changes.filter(({ change }) => [change.uri, change.renameUri].some(uri => uri &&
+        const path = typeof file.resolvedPath === 'string' && isAbsolute(file.resolvedPath) ? file.resolvedPath : file.path;
+        const paths = isAbsolute(path) ? [resolve(path)] : (vscode.workspace.workspaceFolders ?? [])
+            .filter(folder => folder.uri.scheme === 'file').map(folder => resolve(folder.uri.fsPath, path));
+        const matches = changes.filter(({ change }) => [change.uri, change.renameUri, change.originalUri].some(uri => uri &&
             paths.some(path => samePath(path, uri.fsPath)) && vscode.workspace.getWorkspaceFolder(uri)));
         if (!matches.length) return;
         const { git, change } = matches[0];
@@ -123,10 +133,11 @@ function registerTurnReview(vscode, context, openFileLink) {
         if (matches.some(match => !samePath((match.change.renameUri ?? match.change.uri).fsPath, working.fsPath))) return;
         const staged = matches.find(match => emptyBefore.has(match.change.status));
         if (file.binary) {
-            const notice = store(basename(file.path) + '.txt', file.path + '\nArchivo binario: no mostrable en texto.');
+            const notice = store(basename(file.path) + '.txt', file.path + uiText('\nArchivo binario: no mostrable en texto.'));
             return [working, notice, notice];
         }
-        const original = change.renameUri ? change.originalUri : working;
+        const rename = matches.find(({ change }) => change.renameUri && change.originalUri);
+        const original = rename?.change.originalUri ?? working;
         const before = staged ? store(basename(file.path), '') : git.toGitUri(original, 'HEAD');
         const after = emptyAfter.has(change.status) ? store(basename(file.path), '') : working;
         return [working, before, after];
@@ -147,17 +158,43 @@ function registerTurnReview(vscode, context, openFileLink) {
         return [notice, notice, notice];
     }
 
-    async function openReview(files, turn, time, useGit) {
+    async function currentPair(file) {
+        if (file.binary || file.operation === 'delete') return;
+        const captured = !file.truncated && typeof file.oldText === 'string' && typeof file.newText === 'string';
+        if (!captured && file.operation !== 'add') return;
+        const working = await workspaceFile(file).catch(() => undefined);
+        if (!working) return;
+        // Only use the editable side if it still represents this turn.
+        if (captured) {
+            const editor = vscode.workspace.textDocuments?.find(doc => samePath(doc.uri.fsPath, working.fsPath));
+            const actual = editor ? editor.getText() : await readFile(working.fsPath, 'utf8').catch(() => undefined);
+            if (actual !== file.newText) return;
+        }
+        return [working, store(basename(file.path), captured ? file.oldText : ''), working];
+    }
+
+    async function openReview(files, turn, time, useGit, individual = false) {
         const changes = useGit ? await gitChanges() : [];
-        const gitPairs = files.map(file => gitPair(file, changes));
-        const title = 'Cambios del turno' +
-            (Number.isSafeInteger(turn) && turn >= 0 ? ' (registro ' + (turn + 1) + ')' : '') +
-            ' ? ' + files.length + (files.length === 1 ? ' fichero' : ' ficheros');
+        const gitPairs = files.map(file => !individual && !file.truncated && typeof file.oldText === 'string' &&
+            typeof file.newText === 'string' ? undefined : gitPair(file, changes));
+        if (individual && useGit && !gitPairs[0] && !files[0].binary &&
+            files[0].operation !== 'add' && typeof files[0].oldText !== 'string') {
+            gitPairs[0] = gitPair(files[0], await gitChanges(files[0]));
+        }
+        const workingPairs = [];
+        if (useGit) {
+            for (const [index, file] of files.entries()) {
+                if (!gitPairs[index] && (individual || file.operation === 'add')) workingPairs[index] = await currentPair(file);
+            }
+        }
+        const title = individual ? basename(files[0].path) : uiText('Cambios del turno') +
+            (Number.isSafeInteger(turn) && turn >= 0 ? uiText(' (registro ') + (turn + 1) + ')' : '') +
+            ' · ' + files.length + (files.length === 1 ? uiText(' fichero') : uiText(' ficheros'));
         const hasSnapshot = files.some(file => !file.truncated && typeof file.oldText === 'string' &&
             typeof file.newText === 'string');
-        if (gitPairs.some(Boolean) || hasSnapshot) {
-            const pairs = files.map((file, index) => gitPairs[index] ?? snapshotPair(file));
-            const label = title + (gitPairs.some(Boolean) ? ' ? Git (HEAD)' : ' ? Captura');
+        if (gitPairs.some(Boolean) || workingPairs.some(Boolean) || hasSnapshot) {
+            const pairs = files.map((file, index) => gitPairs[index] ?? workingPairs[index] ?? snapshotPair(file));
+            const label = title + (gitPairs.some(Boolean) ? uiText(' · Incluye Git (HEAD)') : uiText(' · Captura'));
             try {
                 if (pairs.length === 1) {
                     const [, before, after] = pairs[0];
@@ -170,9 +207,20 @@ function registerTurnReview(vscode, context, openFileLink) {
                 for (const pair of pairs) {
                     for (const uri of pair) if (uri.scheme === scheme) documents.delete(uri.toString());
                 }
+                if (individual && useGit && hasSnapshot && (gitPairs[0] || workingPairs[0])) {
+                    return openReview(files, turn, time, false, true);
+                }
             }
         }
-        const uri = store('Cambios del turno.diff', reviewDocument(files, turn, time));
+        if (individual && useGit && !hasSnapshot && !files[0].patches?.length && !files[0].binary) {
+            const working = await workspaceFile(files[0]).catch(() => undefined);
+            if (working) {
+                await vscode.window.showTextDocument(working, { preview: false });
+                void vscode.window.showInformationMessage(uiText('Archivo abierto. No hay una versión anterior disponible para comparar.'));
+                return;
+            }
+        }
+        const uri = store(individual ? basename(files[0].path) + '.diff' : uiText('Cambios del turno.diff'), reviewDocument(files, turn, time));
         try {
             await vscode.window.showTextDocument(uri, { preview: false });
         } catch (error) {
@@ -205,17 +253,17 @@ function registerTurnReview(vscode, context, openFileLink) {
             (Array.isArray(file.patches) && file.patches.every(patch => typeof patch === 'string'))));
         if (!files.length) throw new Error('No files to review');
         const { action, path, turn, time } = message;
-        if (action === 'revert') {
+        if (action === 'revert' || action === 'redo') {
             if (files.length !== message.files.length) throw new Error('Incomplete file selection');
-            return revertChanges(vscode, files, canEdit);
+            return revertChanges(vscode, files, canEdit, action === 'redo');
         }
         if (action === 'diff') {
             await openReview(files, turn, time, !message.historical);
             return;
         }
-        const file = files.find(item => item.path === path);
+        const file = files.find(item => (item.originalPath ?? item.path) === path);
         if (!file) throw new Error('Selected file unavailable');
-        if (action === 'file') await openReview([file], turn, time, !message.historical);
+        if (action === 'file') await openReview([file], turn, time, !message.historical, true);
         if (action === 'file-copy-path') await vscode.env.clipboard.writeText(file.path);
         if (action === 'file-copy-patch') {
             if (file.truncated || file.patches?.length !== 1 || !file.patches[0].startsWith('diff --git ')) {
@@ -227,7 +275,7 @@ function registerTurnReview(vscode, context, openFileLink) {
             if (file.operation === 'delete') throw new Error('Deleted file');
             await openFileLink((await workspaceFile(file)).toString());
         }
-        if (action === 'file-revert' && canEdit()) return revertChanges(vscode, [file], canEdit);
+        if (['file-revert', 'file-redo'].includes(action) && canEdit()) return revertChanges(vscode, [file], canEdit, action === 'file-redo');
     };
 }
 

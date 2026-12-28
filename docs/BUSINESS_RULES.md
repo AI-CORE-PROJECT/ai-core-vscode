@@ -14,6 +14,6 @@
 - Each turn accepts up to four PNG, JPEG, WebP or GIF images of 5 MiB each. Copilot needs ACP image support.
 - The composer accepts up to three text or code attachments and editor selections in total. Individual text files are limited to 32,000 bytes. Editor selections are capped at 32,000 characters.
 - Editing a message or regenerating a response forks the conversation. Retry prepares a draft so the user can review it before sending again.
-- Local history persistence defaults to enabled in workspaces without a saved preference. The settings dialog controls retention in AI-CORE. Returning to history keeps a running turn in its original conversation. Drafts are retained in the sidebar session. Archiving changes the history view. Deletion affects AI-CORE records. The provider may retain separate session data, and completed tool actions already took effect.
+- Local history persistence defaults to enabled in workspaces without a saved preference. The settings dialog controls retention in AI-CORE. Returning to history keeps a running turn in its original conversation. Local history includes pending drafts and queued messages with their attachments. Restored queues start paused. Archiving changes the history view. Deletion affects AI-CORE records. The provider may retain separate session data, and completed tool actions already took effect.
 
 See the [chat guide](features/chat.md) for the UI and the [data contracts](DATA_CONTRACTS.md) for the persistence projection.

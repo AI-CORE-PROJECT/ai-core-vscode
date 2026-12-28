@@ -15,6 +15,8 @@ async function requestCodexAccount(executable, method, params) {
         function finish(error, result) {
             clearTimeout(timeout);
             output.close();
+            child.stdin.destroy();
+            child.stdout.destroy();
             child.kill();
             if (error) reject(error);
             else resolve(result);
@@ -49,7 +51,7 @@ async function requestCodexAccount(executable, method, params) {
         send({
             id: 1,
             method: 'initialize',
-            params: { clientInfo: { name: 'ai_core_vscode', title: 'AI-CORE', version: '0.1.0' } },
+            params: { clientInfo: { name: 'ai_core_vscode', title: 'AI-CORE', version: require('../package.json').version } },
         });
     });
 }
@@ -118,7 +120,20 @@ function readClaudeAccount(executable) {
     });
 }
 
-function readCopilotAccount(executable) {
+function copilotProfile(result) {
+    if (typeof result?.isAuthenticated !== 'boolean') return { status: 'manual' };
+    if (!result.isAuthenticated) return { status: 'signedOut' };
+    const account = typeof result.login === 'string' && /^[a-z0-9_-]{1,100}$/i.test(result.login)
+        ? result.login : undefined;
+    return { status: 'connected', account };
+}
+
+async function readCopilotAccount(executable) {
+    try {
+        return copilotProfile(await requestCopilot(executable, 'auth.getStatus'));
+    } catch (error) {
+        if (error.code === 'ENOENT') throw error;
+    }
     return new Promise((resolve, reject) => {
         execFile(executable, ['--version'], { ...options, timeout: 8000, maxBuffer: 65536 }, error => {
             if (error) reject(error);
@@ -127,8 +142,8 @@ function readCopilotAccount(executable) {
     });
 }
 
-async function readCopilotUsage(executable) {
-    const result = await new Promise((resolve, reject) => {
+function requestCopilot(executable, method) {
+    return new Promise((resolve, reject) => {
         const child = spawn(executable, ['--headless', '--stdio', '--no-auto-update'], {
             ...options, stdio: ['pipe', 'pipe', 'ignore'],
         });
@@ -171,9 +186,13 @@ async function readCopilotUsage(executable) {
                 }
             }
         });
-        const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'account.getQuota', params: {} });
+        const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} });
         child.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
     });
+}
+
+async function readCopilotUsage(executable) {
+    const result = await requestCopilot(executable, 'account.getQuota');
     const snapshots = result?.quotaSnapshots;
     const premium = snapshots?.premium_interactions;
     const category = premium ? 'premium_interactions' : 'chat';
@@ -196,4 +215,4 @@ async function readCopilotUsage(executable) {
     }] };
 }
 
-module.exports = { codexQuotaWindows, readCodexAccount, readCodexUsage, readClaudeAccount, readCopilotAccount, readCopilotUsage };
+module.exports = { copilotProfile, codexQuotaWindows, readCodexAccount, readCodexUsage, readClaudeAccount, readCopilotAccount, readCopilotUsage };

@@ -1,3 +1,4 @@
+const { uiText, setLanguage, resolveLanguage } = require('../media/language');
 const vscode = require('vscode');
 const { existsSync } = require('node:fs');
 const { open, realpath, stat } = require('node:fs/promises');
@@ -6,9 +7,16 @@ const { tmpdir } = require('node:os');
 const { extname, isAbsolute, join, relative, resolve, sep } = require('node:path');
 const { fileURLToPath } = require('node:url');
 const { randomBytes } = require('node:crypto');
+const { createInteractions } = require('./interaction');
 const { CodexChat, permissionModes } = require('./codex-chat');
 const { codexQuotaWindows, readCodexAccount, readCodexUsage, readClaudeAccount, readCopilotAccount, readCopilotUsage } = require('./accounts');
+const { linkPreview } = require('./link-preview');
+const { registerFileIcons } = require('./file-icons');
+const { loadToolCatalog } = require('./tool-catalog');
+const { catalog } = require('./capabilities');
 const { ClaudeChat, CopilotChat, claudeModes, copilotApprovalFlags } = require('./provider-chat');
+const { Checkpoints, identity } = require('./checkpoints');
+const { createWorktree } = require('./worktree');
 const { registerTurnReview } = require('./turn-review');
 
 const imageData = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -94,13 +102,21 @@ const imageTypes = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.gif': 'gi
 
 async function openFileLink(target) {
     const link = fileLink(target);
-    if (!link || !(await stat(link.file)).isFile()) return;
+    if (!link) throw new Error('Invalid file link');
     const { file, location } = link;
-    if (imageTypes[extname(file).toLowerCase()]) {
-        await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file));
+    const info = await stat(file);
+    const uri = vscode.Uri.file(file);
+    const extension = extname(file).toLowerCase();
+    if (info.isDirectory() || (info.isFile() && extension === '.vsix')) {
+        await vscode.commands.executeCommand('revealFileInOS', uri);
         return;
     }
-    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+    if (!info.isFile()) throw new Error('Unsupported file link');
+    if (!location || imageTypes[extension]) {
+        await vscode.commands.executeCommand('vscode.open', uri);
+        return;
+    }
+    const document = await vscode.workspace.openTextDocument(uri);
     const options = {};
     if (location) {
         const line = Math.max(0, Math.min(document.lineCount - 1, Number(location[1] || location[3]) - 1));
@@ -134,94 +150,6 @@ async function imagePreview(target) {
     }
 }
 
-async function askCodexUser(method, params, changes, signal) {
-    const approve = async (title, details) => {
-        const answer = await vscode.window.showWarningMessage(title, {
-            modal: true,
-            detail: details.filter(Boolean).join('\n\n'),
-        }, 'Allow once');
-        return answer === 'Allow once';
-    };
-    switch (method) {
-        case 'item/commandExecution/requestApproval': {
-            const network = params.networkApprovalContext;
-            const allowed = await approve(network ? 'Allow Codex network access?' : 'Allow Codex to run this command?', [
-                params.command, params.cwd, network?.host, params.reason,
-            ]);
-            return { decision: allowed ? 'accept' : 'decline' };
-        }
-        case 'item/fileChange/requestApproval': {
-            const preview = changes?.map(change => change.path + '\n' + change.diff).join('\n\n');
-            const allowed = (preview || params.grantRoot) && await approve('Allow Codex file changes?', [
-                preview, params.grantRoot, params.reason,
-            ]);
-            return { decision: allowed ? 'accept' : 'decline' };
-        }
-        case 'item/permissions/requestApproval': {
-            const allowed = await approve('Grant Codex these permissions for this turn?', [
-                params.reason, params.cwd, JSON.stringify(params.permissions, null, 2),
-            ]);
-            return { permissions: allowed ? params.permissions : {}, scope: 'turn' };
-        }
-        case 'item/tool/requestUserInput': {
-            const cancellation = new vscode.CancellationTokenSource();
-            const cancel = () => cancellation.cancel();
-            signal.addEventListener('abort', cancel, { once: true });
-            try {
-                const answers = Object.create(null);
-                for (const question of params.questions) {
-                    if (signal.aborted) break;
-                    const options = question.options?.map(option => ({
-                        label: option.label, description: option.description,
-                    })) ?? [];
-                    const other = { label: 'Enter another answer' };
-                    if (question.isOther) options.push(other);
-                    const choice = options.length && await vscode.window.showQuickPick(options, {
-                        title: question.header, placeHolder: question.question, ignoreFocusOut: true,
-                    }, cancellation.token);
-                    const answer = choice === other || !options.length
-                        ? await vscode.window.showInputBox({
-                            title: question.header, prompt: question.question,
-                            password: question.isSecret, ignoreFocusOut: true,
-                        }, cancellation.token)
-                        : choice?.label;
-                    if (answer === undefined) break;
-                    answers[question.id] = { answers: [answer] };
-                }
-                return { answers };
-            } finally {
-                signal.removeEventListener('abort', cancel);
-                cancellation.dispose();
-            }
-        }
-        default:
-            return undefined;
-    }
-}
-
-async function approveCopilotTool({ toolCall, options }) {
-    const allow = options?.find(option => option.kind === 'allow_once');
-    const deny = options?.find(option => option.kind === 'reject_once');
-    const details = toolCall?.rawInput ?? toolCall?.content;
-    if (!allow || !details) return deny?.optionId;
-    const preview = JSON.stringify(details, null, 2);
-    if (preview.length > 12000) return deny?.optionId;
-    const answer = await vscode.window.showWarningMessage(toolCall.title || 'Permiso de GitHub Copilot', {
-        modal: true, detail: preview,
-    }, 'Permitir una vez');
-    return answer === 'Permitir una vez' ? allow.optionId : deny?.optionId;
-}
-
-async function approveClaudeTool(request, signal) {
-    if (signal.aborted || typeof request.tool_name !== 'string' || !request.input) return false;
-    const preview = JSON.stringify(request.input, null, 2);
-    if (preview.length > 12000) return false;
-    const decision = await vscode.window.showWarningMessage('Claude Code: ' + request.tool_name, {
-        modal: true, detail: preview,
-    }, 'Permitir una vez');
-    return decision === 'Permitir una vez' && !signal.aborted;
-}
-
 function readBounded(value, limit) {
     return typeof value === 'string' ? value.replace(/\0/g, '').slice(0, limit) : '';
 }
@@ -235,12 +163,79 @@ function approvalDefaults(value) {
     };
 }
 
+async function readFileContext(uri) {
+    const openDocument = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === uri.toString());
+    if (!openDocument && (await vscode.workspace.fs.stat(uri)).size > 32000) throw new Error('Attachment too large');
+    const document = openDocument ?? await vscode.workspace.openTextDocument(uri);
+    const text = document.getText();
+    if (!text || text.includes('\0') || text.includes('\ufffd') || Buffer.byteLength(text) > 32000) {
+        throw new Error('Invalid text attachment');
+    }
+    return { name: vscode.workspace.asRelativePath(uri), uri: uri.toString(), text };
+}
+
 function activate(context) {
+    function readLanguage() {
+        const configured = vscode.workspace.getConfiguration('aiCore').get('interfaceLanguage', 'auto');
+        const preference = ['es', 'en', 'zh-CN'].includes(configured) ? configured : 'auto';
+        const language = setLanguage(resolveLanguage(preference, vscode.env.language));
+        void vscode.commands.executeCommand('setContext', 'aiCore.resolvedLanguage', language);
+        return { language, preference };
+    }
+    let locale = readLanguage();
+    let languageView;
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
+        if (!event.affectsConfiguration('aiCore.interfaceLanguage')) return;
+        locale = readLanguage();
+        void languageView?.postMessage({ type: 'interface-language', ...locale });
+    }));
+    const draftKey = path => 'worktreeDraft.' + identity(resolve(path));
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const incomingKey = folders.length === 1 && folders[0].uri.scheme === 'file' && draftKey(folders[0].uri.fsPath);
+    let incoming = incomingKey && context.globalState.get(incomingKey);
+    if (incoming?.expires <= Date.now()) incoming = undefined;
+    for (const draft of context.globalState.keys()) {
+        if (draft.startsWith('worktreeDraft.') && context.globalState.get(draft)?.expires <= Date.now()) {
+            void context.globalState.update(draft, undefined);
+        }
+    }
+    const history = context.workspaceState.get('chatHistorySnapshot');
+    let historyWrites = Promise.resolve();
+    if (Array.isArray(history?.checkpoints)) {
+        const checkpoints = history.checkpoints.filter(row => row?.[1]?.expires > Date.now());
+        if (checkpoints.length !== history.checkpoints.length) {
+            historyWrites = Promise.resolve(context.workspaceState.update('chatHistorySnapshot', { ...history, checkpoints }))
+                .catch(() => vscode.window.showWarningMessage(uiText('No se pudieron eliminar las capturas caducadas.')));
+        }
+    }
+    const toolCatalog = loadToolCatalog(join(homedir(), '.ai-core')).catch(() => []);
     const reviewTurnFiles = registerTurnReview(vscode, context, openFileLink);
-    let selected = context.globalState.get('activeProvider', 'codex');
+    let selected = incoming?.provider ?? context.globalState.get('activeProvider', 'codex');
     if (!Object.hasOwn(providers, selected)) selected = 'codex';
     const accountTerminals = new Map();
+    const pendingFiles = new Map();
+    let deliverFile;
     context.subscriptions.push(
+        ...['en', 'zh-CN'].map(language => vscode.commands.registerCommand('aiCore.addFileToChat.' + language,
+            resource => vscode.commands.executeCommand('aiCore.addFileToChat', resource))),
+        vscode.commands.registerCommand('aiCore.addFileToChat', async resource => {
+            const uri = resource instanceof vscode.Uri ? resource : vscode.window.activeTextEditor?.document.uri;
+            if (!vscode.workspace.isTrusted || !uri || !['file', 'vscode-remote', 'untitled'].includes(uri.scheme)) return;
+            try {
+                const file = await readFileContext(uri);
+                if (deliverFile) await deliverFile(file);
+                else {
+                    if (pendingFiles.size >= 3 && !pendingFiles.has(file.uri)) {
+                        void vscode.window.showWarningMessage(uiText('Adjunta hasta tres archivos o selecciones.'));
+                        return;
+                    }
+                    pendingFiles.set(file.uri, file);
+                }
+                await vscode.commands.executeCommand('ai-core.chat.focus');
+            } catch {
+                void vscode.window.showWarningMessage(uiText('El archivo debe contener texto legible y ocupar hasta 32 KB.'));
+            }
+        }),
         vscode.window.onDidCloseTerminal(terminal => {
             for (const [id, session] of accountTerminals) {
                 if (session.terminal !== terminal) continue;
@@ -258,21 +253,35 @@ function activate(context) {
                 const logo = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'ai-core.svg'));
                 view.webview.options = { enableScripts: true, localResourceRoots: [media] };
 
+                const fileIcons = registerFileIcons(vscode, view.webview);
                 const revisions = new Map();
                 const profiles = new Map();
                 let disposed = false;
                 const quotaChecks = new Map();
                 const quotaSnapshots = new Map();
                 let activeTurn;
+                let preparing = false;
+                let baseline;
+                const saved = context.workspaceState.get('chatHistorySnapshot');
+                const checkpoints = new Checkpoints(saved?.persistent ? saved.checkpoints : []);
                 let revertingFiles = false;
                 let requestedTurnDirectory;
                 let completionTimer;
-                let historyWrites = Promise.resolve();
                 let storedCodexThreads = new Map();
                 const chats = new Map();
+                const preferenceKey = id => 'modelPreference.' + id;
                 const publish = event => {
+                    if (typeof event.error === 'string') event = { ...event, error: uiText(event.error) };
+                    if (event.type === 'models') {
+                        event.preference = context.globalState.get(preferenceKey(event.provider));
+                    }
                     if (!disposed) void view.webview.postMessage(event);
                 };
+                const interactions = createInteractions(publish, () => {
+                    if (!view.visible && vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'off') !== 'off') void vscode.window.showInformationMessage(
+                        providers[selected].name + uiText(' necesita tu respuesta.'), uiText('Abrir chat')
+                    ).then(action => { if (action && !disposed) view.show(false); });
+                });
                 const fileWatcher = vscode.workspace.createFileSystemWatcher('**/*');
                 function changeKey(directory, path) {
                     const key = resolve(directory, path).replace(/\\/g, '/');
@@ -295,11 +304,14 @@ function activate(context) {
                     turn.observed.set(key, operation);
                     publish({
                         type: 'activity', item: 'observed:' + key, kind: 'file', status: 'completed',
-                        label: 'Cambio observado en el espacio de trabajo',
+                        label: uiText('Cambio observado en el espacio de trabajo'),
                         changes: [{ path: uri.fsPath, displayPath: vscode.workspace.asRelativePath(uri), key, operation, observed: true }],
                     });
                 }
                 const fileEvents = [
+                    vscode.workspace.onDidChangeTextDocument(({ document }) => {
+                        if (document.isDirty) baseline?.touched.add(identity(document.uri.fsPath));
+                    }),
                     fileWatcher.onDidCreate(uri => reportObservedChange(uri, 'add')),
                     fileWatcher.onDidChange(uri => reportObservedChange(uri, 'update')),
                     fileWatcher.onDidDelete(uri => reportObservedChange(uri, 'delete')),
@@ -308,13 +320,6 @@ function activate(context) {
                     if (!activeTurn) return event;
                     const durationMs = event.durationMs ?? Date.now() - activeTurn.startedAt;
                     activeTurn = undefined;
-                    const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'always');
-                    if (mode === 'always' || (mode === 'background' && durationMs >= 15000 && !vscode.window.state.focused)) {
-                        const result = event.interrupted ? 'Turno cancelado' : event.error ? 'El turno terminó con un error' :
-                            event.truncated ? 'Límite de salida alcanzado' :
-                            event.parallelWork ? 'Turno principal cerrado con subagentes en curso según el último estado' : 'Turno completado';
-                        void vscode.window.showInformationMessage(providers[id].name + ' · ' + result);
-                    }
                     return { ...event, durationMs };
                 }
                 function currentChat(id = selected) {
@@ -328,6 +333,10 @@ function activate(context) {
                     const cwd = workspaceDirectory();
                     const notify = event => {
                         if (selected !== id) return;
+                        if (event.type === 'models') {
+                            publish(catalog(id, event.models, chat.capabilities));
+                            return;
+                        }
                         if (event.type === 'quota-update') {
                             if (!ready(id) || profiles.get(id)?.method === 'apiKey') return;
                             if (id === 'claude') {
@@ -350,17 +359,24 @@ function activate(context) {
                             return;
                         }
                         if (event.type === 'sent') activeTurn = {
-                            startedAt: Date.now(), approvals: 0, observed: new Map(),
+                            startedAt: Date.now(), approvals: 0, observed: new Map(), confirmed: new Map(), tools: new Map(),
                             directory: requestedTurnDirectory ?? cwd,
                         };
+                        if (event.type === 'done') interactions.cancel();
                         if (event.type === 'done' && activeTurn) {
                             if (completionTimer !== undefined) return;
                             const completedTurn = activeTurn;
                             const finishedAt = Date.now();
-                            completionTimer = setTimeout(() => {
+                            completionTimer = setTimeout(async () => {
                                 completionTimer = undefined;
                                 if (disposed || activeTurn !== completedTurn) return;
-                                publish(finishTurn(id, { ...event, durationMs: finishedAt - completedTurn.startedAt }));
+                                for (const [key, operation] of completedTurn.observed) {
+                                    if (!completedTurn.confirmed.has(key)) completedTurn.confirmed.set(key, { path: key, observed: true, operation });
+                                }
+                                const snapshots = await checkpoints.finish(baseline, completedTurn.confirmed).catch(() => ({}));
+                                baseline = undefined;
+                                if (disposed || activeTurn !== completedTurn) return;
+                                publish(finishTurn(id, { ...event, snapshots, durationMs: finishedAt - completedTurn.startedAt }));
                                 void refreshQuota();
                             }, 350);
                             return;
@@ -372,13 +388,25 @@ function activate(context) {
                                 resolvedPath: resolve(activeTurn.directory, change.path),
                             })),
                         };
+                        if (activeTurn && event.type === 'activity') {
+                            if (event.changes) activeTurn.tools.set(event.item, event.changes);
+                            if (event.status === 'completed') {
+                                for (const change of activeTurn.tools.get(event.item) ?? []) {
+                                    activeTurn.confirmed.set(change.key, change);
+                                }
+                            }
+                        }
                         publish(event);
-                        if (event.type === 'done') void refreshQuota();
+                        if (event.type === 'done') {
+                            baseline = undefined;
+                            void refreshQuota();
+                        }
                     };
                     const trackApproval = (handler, kind = () => 'approval') => async (...args) => {
                         const turn = activeTurn;
                         const key = kind(...args);
-                        if (!turn || !key) return handler(...args);
+                        if (!turn || disposed || turn.stopping) return undefined;
+                        if (!key) return handler(...args);
                         turn.approvals++;
                         const request = typeof args[0] === 'string' ? args[1] : args[0];
                         const item = request?.itemId ?? request?.toolCall?.toolCallId ?? request?.tool_use_id;
@@ -393,10 +421,11 @@ function activate(context) {
                             if (--turn.approvals === 0 && activeTurn === turn) publish({ type: 'turn-waiting', waiting: false });
                         }
                     };
-                    if (id === 'codex') chat = new CodexChat(executable, cwd, notify, trackApproval(askCodexUser, method =>
+                    if (id === 'codex') chat = new CodexChat(executable, cwd, notify, trackApproval(interactions.codex, method =>
                         method === 'item/tool/requestUserInput' ? 'input' : method.endsWith('/requestApproval') ? 'approval' : null));
-                    else if (id === 'claude') chat = new ClaudeChat(executable, notify, trackApproval(approveClaudeTool));
-                    else chat = new CopilotChat(executable, cwd, notify, trackApproval(approveCopilotTool), copilotApproval);
+                    else if (id === 'claude') chat = new ClaudeChat(executable, notify, trackApproval(interactions.claude, request => request.tool_name === 'AskUserQuestion' ? 'input' : 'approval'), cwd);
+                    else chat = new CopilotChat(executable, cwd, notify, trackApproval(interactions.copilot), copilotApproval,
+                        trackApproval(interactions.copilotQuestion, () => 'input'));
                     chats.set(id, chat);
                     return chat;
                 }
@@ -452,7 +481,8 @@ function activate(context) {
                     const revision = (revisions.get(id) ?? 0) + 1;
                     revisions.set(id, revision);
                     const provider = providers[id];
-                    const state = { provider: id, name: provider.name, company: provider.company };
+                    const state = { provider: id, name: provider.name, company: provider.company,
+                        capabilities: catalog(id, [], chats.get(id)?.capabilities).capabilities };
                     const updateProfile = profile => publish({ ...state, ...profile, apiBilling: usesApiBilling(id, profile),
                         type: !preview && id === selected ? 'account-profile' : 'account-preview' });
                     if (!preview) {
@@ -472,10 +502,98 @@ function activate(context) {
                     void refreshQuota(id);
                 }
 
+                const unreadTurns = new Map();
+                function refreshTurnBadge() {
+                    const pending = [...unreadTurns.values()];
+                    const approval = pending.some(item => item.status === 'needs_approval');
+                    const label = approval ? uiText('Requiere aprobación') :
+                        pending.some(item => item.status === 'warn') ? uiText('Completado con avisos') : uiText('Turnos pendientes de leer');
+                    view.badge = pending.length ? { value: pending.length, tooltip: label } : undefined;
+                    const showTitle = vscode.workspace.getConfiguration('aiCore').get('turnStatusInTitle', false);
+                    view.description = showTitle && pending.length ? label : undefined;
+                }
+                const titleSettings = vscode.workspace.onDidChangeConfiguration(event => {
+                    if (event.affectsConfiguration('aiCore')) refreshTurnBadge();
+                });
+                view.onDidDispose(() => titleSettings.dispose());
+                let activePreviews = 0;
                 const messages = view.webview.onDidReceiveMessage(async message => {
                     const chat = chats.get(selected);
-                    if (message?.type === 'select' && Object.hasOwn(providers, message.provider)) {
-                        if (activeTurn || chat?.active) return;
+                    if (['turn.started', 'turn.completed', 'turn.acknowledged'].includes(message?.type)) {
+                        const { thread_id, turn_id } = message;
+                        if (typeof thread_id !== 'string' || typeof turn_id !== 'string') return;
+                        if (message.type === 'turn.completed' && (!message.focused || !view.visible || !vscode.window.state.focused)) {
+                            unreadTurns.set(thread_id, { turn_id, status: message.status });
+                        } else if (message.type === 'turn.started' || unreadTurns.get(thread_id)?.turn_id === turn_id) {
+                            unreadTurns.delete(thread_id);
+                        }
+                        refreshTurnBadge();
+                        if (message.type === 'turn.completed' && message.status !== 'needs_approval') {
+                            const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'off');
+                            const focused = message.focused && view.visible && vscode.window.state.focused;
+                            if ((mode === 'always' && (!focused || message.duration_ms >= 3000)) ||
+                                (mode === 'background' && !vscode.window.state.focused && message.duration_ms >= 15000)) {
+                                const label = message.status === 'ok' ? uiText('Turno completado') :
+                                    message.outcome === 'Cancelado' ? uiText('Turno cancelado') :
+                                    message.outcome === 'Error' ? uiText('El turno terminó con un error') : uiText('Completado con avisos');
+                                void vscode.window.showInformationMessage(label, uiText('Abrir chat')).then(action => {
+                                    if (!action || disposed) return;
+                                    view.show(false);
+                                    publish({ type: 'focus-turn', thread_id });
+                                });
+                            }
+                        }
+                        return;
+                    }
+                    if (message?.type === 'async-answer') {
+                        const ok = selected === 'codex' && chat?.active && activeTurn && !activeTurn.stopping &&
+                            await chat.answerQuestion(message.turn, message.text).catch(() => false);
+                        publish({ type: 'async-answer-result', id: message.id, ok: !!ok });
+                    } else if (message?.type === 'interaction-answer') {
+                        if (activeTurn && !activeTurn.stopping) interactions.answer(message);
+                    } else if (message?.type === 'save-model-preference') {
+                        const { provider, model, effort } = message;
+                        if (provider !== selected || typeof model !== 'string' || model.length > 512 ||
+                            typeof effort !== 'string' || effort.length > 128) return;
+                        try {
+                            await context.globalState.update(preferenceKey(provider), { model, effort });
+                        } catch {
+                            if (selected === provider) publish({ type: 'notice',
+                                text: uiText('No se pudo guardar el modelo y el esfuerzo para la próxima sesión.') });
+                        }
+                    } else if (message?.type === 'choose-agent' && !activeTurn && !preparing) {
+                        const choices = Object.entries(providers).filter(([id]) => id !== selected)
+                            .map(([id, agent]) => ({ label: agent.name, id }));
+                        const choice = await vscode.window.showQuickPick(choices, { title: uiText('Continuar con otro agente') });
+                        if (choice) publish({ type: 'agent-chosen', provider: choice.id, source: message.source });
+                    } else if (message?.type === 'open-worktree' && vscode.workspace.isTrusted) {
+                        const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(workspaceDirectory()));
+                        if (!folder || folder.uri.scheme !== 'file') {
+                            void vscode.window.showErrorMessage(uiText('Abre una carpeta local con un repositorio Git.'));
+                            return;
+                        }
+                        const provider = selected;
+                        let directory;
+                        try {
+                            directory = await createWorktree(folder.uri.fsPath, async (branch, target, commit) => {
+                                const action = uiText('Crear y abrir');
+                                const answer = await vscode.window.showInformationMessage(uiText('Crear worktree de Git'), {
+                                    modal: true, detail: branch + ' · ' + commit.slice(0, 8) + '\n' + target +
+                                        uiText('\n\nSe abrirá el último commit en otra ventana con un resumen editable. Los cambios sin confirmar quedan en la carpeta actual.'),
+                                }, action);
+                                return answer === action && vscode.workspace.isTrusted && !disposed;
+                            });
+                            if (!directory) return;
+                            await context.globalState.update(draftKey(directory), {
+                                provider, text: readBounded(message.text, 20000), expires: Date.now() + 600000,
+                            });
+                            await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(directory), true);
+                        } catch {
+                            void vscode.window.showErrorMessage(directory ? uiText('Abre el worktree creado en ') + directory :
+                                uiText('No se pudo crear el worktree. Comprueba Git, el último commit y los permisos de la carpeta.'));
+                        }
+                    } else if (message?.type === 'select' && Object.hasOwn(providers, message.provider)) {
+                        if (preparing || activeTurn || chat?.active) return;
                         selected = message.provider;
                         await context.globalState.update('activeProvider', selected);
                         await refresh();
@@ -485,17 +603,24 @@ function activate(context) {
                         try {
                             await context.globalState.update('approvalDefaults', approvalDefaults(message.defaults));
                         } catch {
-                            void vscode.window.showErrorMessage('No se pudieron guardar los permisos predeterminados de AI-CORE.');
+                            void vscode.window.showErrorMessage(uiText('No se pudieron guardar los permisos predeterminados de AI-CORE.'));
                         }
                         publish({ type: 'approval-settings', defaults: approvalDefaults(context.globalState.get('approvalDefaults')) });
+                    } else if (message?.type === 'save-language' && ['auto', 'es', 'en', 'zh-CN'].includes(message.language)) {
+                        try {
+                            await vscode.workspace.getConfiguration('aiCore').update('interfaceLanguage', message.language,
+                                vscode.ConfigurationTarget.Global);
+                        } catch {
+                            void vscode.window.showErrorMessage(uiText('No se pudo guardar el idioma.'));
+                        }
                     } else if (message?.type === 'notification-settings') {
-                        const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'always');
+                        const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'off');
                         publish({ type: 'notification-settings', mode });
                     } else if (message?.type === 'save-notification-settings' && ['always', 'background', 'off'].includes(message.mode)) {
                         try {
                             await vscode.workspace.getConfiguration('aiCore').update('turnNotifications', message.mode, vscode.ConfigurationTarget.Global);
                         } catch {
-                            void vscode.window.showErrorMessage('No se pudo guardar la preferencia de notificaciones de AI-CORE.');
+                            void vscode.window.showErrorMessage(uiText('No se pudo guardar la preferencia de notificaciones de AI-CORE.'));
                         }
                     } else if (message?.type === 'account-quota') {
                         await refreshQuota();
@@ -509,7 +634,7 @@ function activate(context) {
                         } catch {
                             // Report handlers that reject the browser request.
                         }
-                        void vscode.window.showErrorMessage('No se pudo abrir la p\u00e1gina de la cuenta en el navegador.');
+                        void vscode.window.showErrorMessage(uiText('No se pudo abrir la p\u00e1gina de la cuenta en el navegador.'));
                     } else if (message?.type === 'account-preview' && Object.hasOwn(providers, message.provider)) {
                         if (message.provider === selected) return;
                         await refresh(message.provider, true);
@@ -518,81 +643,126 @@ function activate(context) {
                             name: 'AI-CORE - Uso de Claude Code', shellPath: executableFor('claude'), cwd: homedir(),
                         });
                         terminal.show();
-                        void vscode.window.showInformationMessage('Escribe /usage en Claude Code para consultar la cuota.');
+                        void vscode.window.showInformationMessage(uiText('Escribe /usage en Claude Code para consultar la cuota.'));
                     } else if (message?.type === 'send') {
-                        if (chat?.active) return;
+                        if (preparing || activeTurn || chat?.active) return;
                         if (revertingFiles) {
-                            publish({ type: 'done', error: 'Espera a que termine la confirmación de la reversión.' });
+                            publish({ type: 'done', error: uiText('Espera a que termine la confirmación de la reversión.') });
                             return;
                         }
                         if (!ready() || accountTerminals.has(selected)) {
-                            publish({ type: 'done', error: 'Conecta el proveedor desde Ajustes y termina la acci\u00f3n de cuenta abierta.' });
+                            publish({ type: 'done', error: uiText('Conecta el proveedor desde Ajustes y termina la acci\u00f3n de cuenta abierta.') });
                             return;
                         }
                         if (message.storedThreadId !== undefined &&
                             (selected !== 'codex' || !storedCodexThreads.has(message.storedThreadId))) {
-                            publish({ type: 'done', error: 'El chat de Codex ya no está disponible en este espacio de trabajo.' });
+                            publish({ type: 'done', error: uiText('El chat de Codex ya no está disponible en este espacio de trabajo.') });
                             return;
                         }
                         const text = typeof message.text === 'string' ? message.text.trim() : '';
                         const images = message.images ?? [];
                         const attachedContext = readBounded(message.context, 128000);
                         const prior = readBounded(message.prior, 96000);
-                        const instructions = readBounded(message.instructions, 4000);
+                        const instructions = [readBounded(message.instructions, 4000),
+                            'For work updates, lead the final answer with actual results, verified checks and pending work. End with a next step when useful. Respect the requested output format.']
+                            .filter(Boolean).join('\n');
                         if (typeof message.conversation !== 'string' || message.conversation.length > 64 ||
                             !Array.isArray(images) || images.length > 4 || (!text && !images.length && !attachedContext) || text.length > 20000 ||
                             !images.every(url => typeof url === 'string' && url.length <= 6990550 && imageData.test(url))) {
-                            publish({ type: 'done', error: 'Check the message and attached images, then try again.' });
+                            publish({ type: 'done', error: uiText('Comprueba el mensaje y las imágenes adjuntas e inténtalo de nuevo.') });
                             return;
                         }
                         const permissionMode = message.permissionMode ?? approvalDefaults(context.globalState.get('approvalDefaults'))[selected];
                         if (!vscode.workspace.isTrusted ||
                             (selected === 'codex' && !Object.hasOwn(permissionModes, permissionMode)) ||
                             (selected === 'claude' && !claudeModes.has(permissionMode))) {
-                            publish({ type: 'done', error: 'Selecciona un modo de permisos v\u00e1lido en una ventana de confianza.' });
+                            publish({ type: 'done', error: uiText('Selecciona un modo de permisos v\u00e1lido en una ventana de confianza.') });
                             return;
                         }
                         try {
                             requestedTurnDirectory = (selected === 'codex' && storedCodexThreads.get(message.storedThreadId)) ||
                                 workspaceDirectory();
+                            preparing = true;
+                            baseline = await checkpoints.begin(vscode, requestedTurnDirectory).catch(() => undefined);
+                            preparing = false;
+                            if (disposed || !vscode.workspace.isTrusted) throw new Error('Workspace unavailable');
                             await currentChat().send(
                                 text, images, message.conversation, message.model, message.effort, requestedTurnDirectory,
                                 permissionMode, attachedContext, prior, instructions,
-                                selected === 'codex' && storedCodexThreads.has(message.storedThreadId) ? message.storedThreadId : undefined,
+                                selected === 'codex' ? message.storedThreadId :
+                                    typeof message.resumeId === 'string' && /^[a-z0-9][a-z0-9_.:-]{0,255}$/i.test(message.resumeId)
+                                        ? message.resumeId : undefined,
                             );
                         } catch {
+                            baseline = undefined;
                             clearTimeout(completionTimer);
                             completionTimer = undefined;
-                            const event = finishTurn(selected, { type: 'done', error: 'El proceso del proveedor no pudo completar la solicitud.' });
+                            const event = finishTurn(selected, { type: 'done', error: uiText('El proceso del proveedor no pudo completar la solicitud.') });
                             publish(event);
                             chats.get(selected)?.dispose();
                         }
+                    } else if (message?.type === 'web-link-preview') {
+                        if (typeof message.id !== 'string' || message.id.length > 80) return;
+                        let preview;
+                        if (vscode.workspace.isTrusted && activePreviews < 3) {
+                            activePreviews++;
+                            try { preview = await linkPreview(message.target); }
+                            catch { /* The original link is still available. */ }
+                            finally { activePreviews--; }
+                        }
+                        publish({ type: 'web-link-preview', id: message.id, preview });
                     } else if (message?.type === 'image-preview') {
                         if (!vscode.workspace.isTrusted || typeof message.id !== 'string' || message.id.length > 80) return;
                         const url = await imagePreview(message.target).catch(() => undefined);
                         publish({ type: 'image-preview', id: message.id, url });
                     } else if (message?.type === 'turn-file-review') {
-                        const reverting = ['revert', 'file-revert'].includes(message.action);
+                        const reverting = ['revert', 'file-revert', 'redo', 'file-redo'].includes(message.action);
                         const { reviewId, path } = message;
                         const respond = result => publish({ type: 'turn-file-review-result', reviewId, path,
                             action: message.action, ...result });
-                        if (reverting && (activeTurn || chat?.active || revertingFiles)) {
-                            respond({ error: 'Revertir no est\u00e1 disponible mientras hay otro cambio en curso.' });
+                        if (reverting && (preparing || activeTurn || chat?.active || revertingFiles)) {
+                            respond({ error: uiText('Revertir no est\u00e1 disponible mientras hay otro cambio en curso.') });
                             return;
                         }
                         if (reverting) revertingFiles = true;
                         try {
+                            if (reverting || ['diff', 'file'].includes(message.action)) {
+                                message.files = message.files.map(file => checkpoints.resolve(file, reverting));
+                            }
+                            // A live review can precede Git's status refresh. Only use host-observed paths.
+                            if (message.live && !message.historical && activeTurn && baseline &&
+                                ['file', 'diff'].includes(message.action)) {
+                                const turn = activeTurn;
+                                const state = baseline;
+                                for (const file of message.files) {
+                                    const key = changeKey(turn.directory, file.resolvedPath || file.path);
+                                    const tracked = turn.confirmed.get(key) ?? (turn.observed.has(key) &&
+                                        { path: key, operation: turn.observed.get(key), observed: true });
+                                    if (!tracked) continue;
+                                    const pair = await checkpoints.capture(state, tracked);
+                                    if (pair) Object.assign(file, { oldText: pair.oldText, newText: pair.newText,
+                                        resolvedPath: pair.path, truncated: false });
+                                }
+                            }
                             const paths = await reviewTurnFiles(message, () =>
                                 !disposed && !activeTurn && !chats.get(selected)?.active && vscode.workspace.isTrusted);
-                            if (reverting) respond({ paths });
-                            else if (message.action === 'file-copy-path') respond({ notice: 'Ruta copiada.' });
-                            else if (message.action === 'file-copy-patch') respond({ notice: 'Parche copiado.' });
+                            if (reverting) {
+                                if (paths?.length) {
+                                    for (const file of message.files) {
+                                        const pair = checkpoints.pairs.get(file.checkpoint?.id);
+                                        if (pair) pair.reverted = !message.action.endsWith('redo');
+                                    }
+                                }
+                                respond({ paths });
+                            }
+                            else if (message.action === 'file-copy-path') respond({ notice: uiText('Ruta copiada.') });
+                            else if (message.action === 'file-copy-patch') respond({ notice: uiText('Parche copiado.') });
                         } catch {
                             respond({ error: reverting
-                                ? 'No se pudo revertir. Comprueba si el archivo cambi\u00f3 despu\u00e9s del turno.'
-                                : message.action === 'file-open' ? 'No se encontr\u00f3 el archivo en el espacio de trabajo.' :
-                                    message.action?.startsWith?.('file-copy-') ? 'No se pudo copiar al portapapeles.' :
-                                        'No se pudo abrir la revisi\u00f3n de cambios.' });
+                                ? uiText('No se pudo aplicar el cambio. Comprueba si el archivo cambió o si caducó la captura.')
+                                : message.action === 'file-open' ? uiText('No se encontr\u00f3 el archivo en el espacio de trabajo.') :
+                                    message.action?.startsWith?.('file-copy-') ? uiText('No se pudo copiar al portapapeles.') :
+                                        uiText('No se pudo abrir la revisi\u00f3n de cambios.') });
                         } finally {
                             if (reverting) revertingFiles = false;
                         }
@@ -602,13 +772,21 @@ function activate(context) {
                             await openFileLink(message.target);
                         } catch {
                             if (typeof message.target !== 'string' || message.target.length > 4096) return;
-                            const action = await vscode.window.showWarningMessage('No se pudo abrir el archivo enlazado.', 'Copiar ruta');
-                            if (action === 'Copiar ruta') await vscode.env.clipboard.writeText(message.target);
+                            const copy = uiText('Copiar ruta');
+                            const action = await vscode.window.showWarningMessage(uiText('No se pudo abrir el archivo enlazado.'), copy);
+                            if (action === copy) await vscode.env.clipboard.writeText(message.target);
                         }
                     } else if (message?.type === 'models' && ready()) {
                         const id = selected;
-                        const models = await currentChat(id).listModels();
-                        if (selected === id) publish({ type: 'models', models });
+                        const adapter = currentChat(id);
+                        try {
+                            const models = await adapter.listModels();
+                            if (selected === id && chats.get(id) === adapter) publish(catalog(id, models, adapter.capabilities));
+                        } catch {
+                            if (selected === id && chats.get(id) === adapter) publish({
+                                ...catalog(id, [], adapter.capabilities), unavailable: true,
+                            });
+                        }
                     } else if (message?.type === 'provider-history' && selected === 'codex') {
                         const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file');
                         const directories = [...new Set(folders.map(folder => folder.uri.fsPath))];
@@ -619,7 +797,7 @@ function activate(context) {
                             publish({ type: 'provider-history', provider: 'codex', entries });
                         } catch {
                             if (selected === 'codex') publish({ type: 'provider-history', provider: 'codex',
-                                error: 'No se pudo consultar el historial de Codex.' });
+                                error: uiText('No se pudo consultar el historial de Codex.') });
                         }
                     } else if (message?.type === 'provider-thread' && selected === 'codex' &&
                         storedCodexThreads.has(message.id)) {
@@ -628,8 +806,17 @@ function activate(context) {
                             publish({ type: 'provider-thread', provider: 'codex', id: message.id, records });
                         } catch {
                             publish({ type: 'provider-thread', provider: 'codex', id: message.id,
-                                error: 'No se pudo abrir la conversación de Codex.' });
+                                error: uiText('No se pudo abrir la conversación de Codex.') });
                         }
+                    } else if (message?.type === 'session-save') {
+                        const state = message.state;
+                        historyWrites = historyWrites.then(async () => {
+                            const enabled = context.workspaceState.get('chatHistorySnapshot')?.persistent ??
+                                context.workspaceState.get('chatHistoryEnabled', true);
+                            const overflow = JSON.stringify(state ?? null).length > 16000000;
+                            if (overflow) throw new Error('Recovery limit exceeded');
+                            await context.workspaceState.update('chatRecovery', enabled && state || undefined);
+                        }).catch(() => publish({ type: 'session-error' }));
                     } else if (message?.type === 'history-load') {
                         try {
                             await historyWrites;
@@ -640,20 +827,37 @@ function activate(context) {
                             if (!Array.isArray(snapshot.entries) || typeof snapshot.persistent !== 'boolean') {
                                 throw new Error('Invalid local history');
                             }
-                            publish({ type: 'history-load', entries: snapshot.entries, persistent: snapshot.persistent });
+                            const entries = structuredClone(snapshot.entries);
+                            const restored = await checkpoints.restoredFiles(vscode);
+                            for (const [, entry] of entries) {
+                                for (const record of entry.records ?? []) {
+                                    for (const change of record.changes ?? []) {
+                                        if (!checkpoints.pairs.has(change.checkpoint?.id)) delete change.checkpoint;
+                                    }
+                                }
+                            }
+                            publish({ type: 'history-load', entries, restored: [...restored], persistent: snapshot.persistent,
+                                worktreeDraft: incoming && { provider: incoming.provider, text: incoming.text },
+                                recovery: snapshot.persistent ? context.workspaceState.get("chatRecovery") : undefined });
+                            if (incoming) {
+                                incoming = undefined;
+                                await context.globalState.update(incomingKey, undefined);
+                            }
                         } catch {
-                            publish({ type: 'history-load', error: 'No se pudo leer el historial local.' });
+                            publish({ type: 'history-load', error: uiText('No se pudo leer el historial local.') });
                         }
                     } else if (message?.type === 'history-save') {
                         const data = Array.isArray(message.entries) ? message.entries : [];
                         if (JSON.stringify(data).length > 16000000) {
                             publish({ type: 'history-save-error', revision: message.revision,
-                                error: 'El historial supera el l\u00edmite de almacenamiento local.' });
+                                error: uiText('El historial supera el l\u00edmite de almacenamiento local.') });
                             return;
                         }
                         const persistent = message.persistent === true;
                         historyWrites = historyWrites.then(async () => {
-                            await context.workspaceState.update('chatHistorySnapshot', { persistent, entries: persistent ? data : [] });
+                            if (!persistent) await context.workspaceState.update('chatRecovery', undefined);
+                            await context.workspaceState.update('chatHistorySnapshot', { persistent, entries: persistent ? data : [],
+                                checkpoints: persistent ? checkpoints.snapshot(data) : [] });
                             if (context.workspaceState.get('chatHistory') !== undefined) {
                                 await context.workspaceState.update('chatHistory', undefined);
                             }
@@ -662,21 +866,28 @@ function activate(context) {
                             }
                             publish({ type: 'history-saved', revision: message.revision });
                         }).catch(() => publish({ type: 'history-save-error', revision: message.revision,
-                            error: 'No se pudo guardar el historial local.' }));
+                            error: uiText('No se pudo guardar el historial local.') }));
                     } else if (message?.type === 'history-action' && !chat?.active) {
                         if (message.action === 'rename') {
                             const title = await vscode.window.showInputBox({
-                                title: 'Renombrar conversaci\u00f3n', value: readBounded(message.title, 80),
-                                validateInput: value => value.trim() && value.length <= 80 ? undefined : 'Escribe entre 1 y 80 caracteres.',
+                                title: uiText('Renombrar conversaci\u00f3n'), value: readBounded(message.title, 80),
+                                validateInput: value => value.trim() && value.length <= 80 ? undefined : uiText('Escribe entre 1 y 80 caracteres.'),
                             });
                             if (title?.trim()) publish({ type: 'history-action', action: 'rename', id: message.id, title: title.trim() });
                         } else if (message.action === 'delete') {
-                            const question = '\u00bfBorrar la conversaci\u00f3n del historial de AI-CORE?';
-                            const answer = await vscode.window.showWarningMessage(question, { modal: true }, 'Borrar');
-                            if (answer === 'Borrar') publish({
+                            const question = uiText('\u00bfBorrar la conversaci\u00f3n del historial de AI-CORE?');
+                            const remove = uiText('Borrar');
+                            const answer = await vscode.window.showWarningMessage(question, { modal: true }, remove);
+                            if (answer === remove) publish({
                                 type: 'history-action', action: 'delete', id: message.id,
                             });
                         }
+                    } else if (message?.type === 'tool-catalog') {
+                        publish({ type: 'tool-catalog', tools: await toolCatalog });
+                    } else if (message?.type === 'file-context-ready') {
+                        deliverFile = file => view.webview.postMessage({ type: 'add-file-context', file });
+                        for (const file of pendingFiles.values()) void deliverFile(file);
+                        pendingFiles.clear();
                     } else if (message?.type === 'open-tab-context' && typeof message.conversation === 'string') {
                         const providerId = selected;
                         const tabs = new Map();
@@ -689,31 +900,23 @@ function activate(context) {
                             }
                         }
                         if (!tabs.size) {
-                            publish({ type: 'notice', text: 'No hay pestañas de texto abiertas.' });
+                            publish({ type: 'notice', text: uiText('No hay pestañas de texto abiertas.') });
                             return;
                         }
                         const tab = await vscode.window.showQuickPick([...tabs.values()], {
-                            placeHolder: 'Elige una pestaña abierta para añadirla al contexto',
+                            placeHolder: uiText('Elige una pestaña abierta para añadirla al contexto'),
                             matchOnDescription: true,
                         });
                         if (!tab || disposed || selected !== providerId) return;
                         try {
-                            const openDocument = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === tab.uri.toString());
-                            if (!openDocument && (await vscode.workspace.fs.stat(tab.uri)).size > 32000) {
-                                throw new Error('File exceeds the attachment limit');
-                            }
-                            const document = openDocument ?? await vscode.workspace.openTextDocument(tab.uri);
-                            const text = document.getText();
-                            if (!text || text.includes('\0') || Buffer.byteLength(text) > 32000) {
-                                throw new Error('Invalid text attachment');
-                            }
+                            const file = await readFileContext(tab.uri);
                             if (!disposed && selected === providerId) {
                                 publish({ type: 'selection', conversation: message.conversation, name: tab.description,
-                                    uri: tab.uri.toString(), text });
+                                    uri: file.uri, text: file.text });
                             }
                         } catch {
                             if (!disposed && selected === providerId) {
-                                publish({ type: 'notice', text: 'El archivo debe contener texto legible y ocupar hasta 32 KB.',
+                                publish({ type: 'notice', text: uiText('El archivo debe contener texto legible y ocupar hasta 32 KB.'),
                                     conversation: message.conversation });
                             }
                         }
@@ -721,14 +924,14 @@ function activate(context) {
                         const editor = vscode.window.activeTextEditor;
                         const text = editor?.document.getText(editor.selection);
                         if (!text) {
-                            publish({ type: 'notice', text: 'Selecciona texto en un editor para a\u00f1adirlo al chat.' });
+                            publish({ type: 'notice', text: uiText('Selecciona texto en un editor para a\u00f1adirlo al chat.') });
                         } else {
                             publish({ type: 'selection', conversation: message.conversation,
                                 name: vscode.workspace.asRelativePath(editor.document.uri), text: text.slice(0, 32000) });
                         }
                     } else if (message?.type === 'export') {
                         if (typeof message.text !== 'string' || message.text.length > 2000000) {
-                            publish({ type: 'notice', text: 'El archivo supera el l\u00edmite de exportaci\u00f3n.' });
+                            publish({ type: 'notice', text: uiText('El archivo supera el l\u00edmite de exportaci\u00f3n.') });
                             return;
                         }
                         const text = message.text;
@@ -737,14 +940,17 @@ function activate(context) {
                         if (target) {
                             try {
                                 await vscode.workspace.fs.writeFile(target, Buffer.from(text));
-                                void vscode.window.showInformationMessage('Archivo exportado desde AI-CORE.');
+                                void vscode.window.showInformationMessage(uiText('Archivo exportado desde AI-CORE.'));
                             } catch {
-                                void vscode.window.showErrorMessage('No se pudo escribir el archivo exportado.');
+                                void vscode.window.showErrorMessage(uiText('No se pudo escribir el archivo exportado.'));
                             }
                         }
                     } else if (message?.type === 'stop') {
+                        if (activeTurn) activeTurn.stopping = true;
+                        interactions.cancel();
                         await chat?.interrupt();
                     } else if (message?.type === 'refresh') {
+                        publish({ type: 'interface-language', ...locale });
                         if (message.provider === undefined || Object.hasOwn(providers, message.provider)) {
                             await refresh(message.provider ?? selected);
                         }
@@ -775,17 +981,27 @@ function activate(context) {
                         terminal.show();
                         if (id === 'copilot' && message.type !== 'login') {
                             void vscode.window.showInformationMessage(message.type === 'logout'
-                                ? 'Usa /logout en Copilot CLI para cerrar sesi\u00f3n.'
-                                : 'Usa /user en Copilot CLI para consultar o cambiar la cuenta.');
+                                ? uiText('Usa /logout en Copilot CLI para cerrar sesi\u00f3n.')
+                                : uiText('Usa /user en Copilot CLI para consultar o cambiar la cuenta.'));
                         }
                     }
                 });
-                view.webview.html = render(css, script, logo, nonce, view.webview.cspSource, selected);
+                languageView = view.webview;
+                const visibility = view.onDidChangeVisibility(() => {
+                    if (view.visible) publish({ type: 'interface-language', ...locale });
+                });
+                view.webview.html = render(css, script, logo, nonce, view.webview.cspSource, selected,
+                    ['language.js', 'file-icons.js', 'session.js', 'context.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name))), locale.language, locale.preference);
                 view.onDidDispose(() => {
+                    visibility.dispose();
+                    if (languageView === view.webview) languageView = undefined;
                     disposed = true;
+                    deliverFile = undefined;
+                    interactions.cancel();
                     clearTimeout(completionTimer);
                     clearInterval(quotaPoll);
                     for (const event of fileEvents) event.dispose();
+                    fileIcons.dispose();
                     fileWatcher.dispose();
                     for (const chat of chats.values()) chat.dispose();
                     messages.dispose();
@@ -793,12 +1009,13 @@ function activate(context) {
             },
         }, { webviewOptions: { retainContextWhenHidden: true } }),
     );
+    if (incoming) void vscode.commands.executeCommand('ai-core.chat.focus');
 }
 
-function render(css, script, logo, nonce, source, providerId) {
+function render(css, script, logo, nonce, source, providerId, modules = [], language = 'es', preference = language) {
     const icon = name => `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"/></svg>`;
     return `<!doctype html>
-<html lang="en">
+<html lang="${language}" data-language-preference="${preference}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -839,10 +1056,27 @@ function render(css, script, logo, nonce, source, providerId) {
         <symbol id="icon-login" viewBox="0 0 24 24"><path d="M13 4h6a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6M3 12h12m-4-4 4 4-4 4"/></symbol>
         <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M11 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6m-2-8h12m-4-4 4 4-4 4"/></symbol>
         <symbol id="icon-back" viewBox="0 0 24 24"><path d="M20 12H4m6-6-6 6 6 6"/></symbol>
+        <symbol id="icon-conversation" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-6 3V7a3 3 0 0 1 3-3Z"/></symbol>
         <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
         <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
         <symbol id="icon-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-9 4h4"/></symbol>
         <symbol id="icon-pin" viewBox="0 0 24 24"><path d="m15 3 6 6-4 1-3 3v3l-2 2-6-6 2-2h3l3-3 1-4Zm-6 12-6 6"/></symbol>
+        <symbol id="icon-grip" viewBox="0 0 16 16" stroke="none" fill="currentColor"><circle cx="6" cy="3" r="1.1"/><circle cx="10" cy="3" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="13" r="1.1"/><circle cx="10" cy="13" r="1.1"/></symbol>
+        <symbol id="icon-ellipsis" viewBox="0 0 16 16" stroke="none" fill="currentColor"><circle cx="3" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="13" cy="8" r="1.2"/></symbol>
+        <!-- lucide-static 1.96.0, see docs/LUCIDE-LICENSE.md -->
+        <symbol id="icon-lucide-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></symbol>
+        <symbol id="icon-lucide-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></symbol>
+        <symbol id="icon-lucide-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></symbol>
+        <symbol id="icon-lucide-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></symbol>
+        <symbol id="icon-lucide-lightbulb" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" /><path d="M9 18h6" /><path d="M10 22h4" /></symbol>
+        <symbol id="icon-lucide-circle-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /><path d="M12 17h.01" /></symbol>
+        <symbol id="icon-lucide-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></symbol>
+        <symbol id="icon-lucide-pin" viewBox="0 0 24 24"><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></symbol>
+        <symbol id="icon-lucide-rocket" viewBox="0 0 24 24"><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" /><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09" /><path d="M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z" /><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05" /></symbol>
+        <symbol id="icon-lucide-sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /><path d="M20 2v4" /><path d="M22 4h-4" /><circle cx="4" cy="20" r="2" /></symbol>
+        <symbol id="icon-lucide-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2" /></symbol>
+        <symbol id="icon-lucide-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z" /></symbol>
+        <symbol id="icon-lucide-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></symbol>
         <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
         <symbol id="icon-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
         <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
@@ -888,35 +1122,31 @@ function render(css, script, logo, nonce, source, providerId) {
             </button>
         </div>
         <div class="sidebar-dialog-body settings-content">
-            <div id="settings-account" role="tabpanel" aria-labelledby="settings-tab-account" tabindex="0">
-                <section class="settings-section profile-summary" aria-labelledby="account-title">
-                    <h2 id="account-title" class="visually-hidden">Cuenta</h2>
-                    <label for="provider">Proveedor</label>
+            <div id="settings-account" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-account" tabindex="0">
+                <section class="settings-section settings-provider" aria-labelledby="provider-title">
+                    <h2 id="provider-title"><label for="provider">Proveedor</label></h2>
                     <select id="provider">
                         <option value="codex">Codex</option>
                         <option value="claude">Claude Code</option>
                         <option value="copilot">GitHub Copilot</option>
                     </select>
-                    <div class="profile-provider-line">
-                        <strong id="profile-provider"></strong>
-                        <span id="profile-active" hidden>Activo en el chat</span>
-                    </div>
                     <p id="account-selection-help" class="settings-help" hidden>Guarda los cambios para usar este proveedor en el chat.</p>
+                </section>
+                <section class="settings-section profile-summary" aria-labelledby="profile-provider">
+                    <div class="profile-heading">
+                        <h2 id="profile-provider"></h2>
+                        <span id="profile-active" hidden>${icon("check")}Activo en el chat</span>
+                        <button id="refresh" class="quiet" type="button" aria-label="Actualizar cuenta" title="Actualizar cuenta">${icon("refresh")}</button>
+                    </div>
                     <div id="profile-account"></div>
                     <div class="profile-badges">
                         <span id="profile-plan" hidden></span>
                         <span id="profile-status" role="status"></span>
                     </div>
                     <p id="profile-description" hidden></p>
-                    <div class="account-web-actions" role="group" aria-label="Cuenta y facturaci&#243;n">
-                        <button class="quiet" type="button" data-account-page="account">${icon("settings")}<span>Configurar cuenta</span>${icon("web-link")}</button>
-                        <button class="quiet" type="button" data-account-page="plan">${icon("plan")}<span>Ampliar suscripci&#243;n</span>${icon("web-link")}</button>
-                        <button class="quiet" type="button" data-account-page="credits">${icon("usage")}<span id="account-credits-label">Cr&#233;ditos y uso</span>${icon("web-link")}</button>
-                    </div>
                     <div class="profile-actions">
-                        <button id="refresh" class="quiet popup-row" type="button">${icon("refresh")}Actualizar cuenta</button>
-                        <button id="account-cli" class="quiet popup-row" type="button" hidden>${icon("terminal")}Ver o cambiar cuenta en Copilot CLI</button>
                         <button id="login" class="quiet popup-row" type="button">${icon("login")}Iniciar sesi&#243;n</button>
+                        <button id="account-cli" class="quiet popup-row" type="button" hidden>${icon("terminal")}Ver o cambiar cuenta en Copilot CLI</button>
                         <button id="logout" class="quiet popup-row" type="button" hidden>${icon("logout")}Cerrar sesi&#243;n</button>
                     </div>
                 </section>
@@ -927,31 +1157,46 @@ function render(css, script, logo, nonce, source, providerId) {
                     <div id="usage-windows"></div>
                     <button id="claude-native-usage" class="quiet" type="button" hidden>Consultar /usage en Claude Code</button>
                 </section>
+                <section class="settings-section" aria-labelledby="billing-title">
+                    <h2 id="billing-title">${icon("plan")} Cuenta y facturaci&#243;n</h2>
+                    <div class="account-web-actions">
+                        <button class="quiet" type="button" data-account-page="account">${icon("settings")}<span>Configurar cuenta</span>${icon("web-link")}</button>
+                        <button class="quiet" type="button" data-account-page="plan">${icon("plan")}<span>Ampliar suscripci&#243;n</span>${icon("web-link")}</button>
+                        <button class="quiet" type="button" data-account-page="credits">${icon("usage")}<span id="account-credits-label">Cr&#233;ditos y uso</span>${icon("web-link")}</button>
+                    </div>
+                </section>
             </div>
-            <div id="settings-preferences" role="tabpanel" aria-labelledby="settings-tab-preferences" tabindex="0" hidden>
-                <section class="settings-section preferences" aria-labelledby="preferences-title">
-                    <h2 id="preferences-title" class="visually-hidden">Preferencias</h2>
-                    <h3 class="settings-subheading">${icon("settings")} General</h3>
-                    <div class="preference-row">
-                        <div>
-                            <label for="save-history">Guardar historial local</label>
-                            <p id="history-setting-help" class="settings-help">Guarda los turnos y su actividad en este espacio de trabajo.</p>
-                        </div>
-                        <input id="save-history" class="settings-switch" type="checkbox" role="switch" aria-describedby="history-setting-help">
+            <div id="settings-preferences" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-preferences" tabindex="0" hidden>
+                <section class="settings-section preferences" aria-labelledby="preferences-general">
+                    <h2 id="preferences-general">${icon("settings")} General</h2>
+                    <div class="preference-permission">
+                        <label for="interface-language">Idioma de la interfaz</label>
+                        <select id="interface-language">
+                            <option value="auto">Usar el idioma de VS Code</option>
+                            <option value="es" lang="es">Español</option>
+                            <option value="en" lang="en">English</option>
+                            <option value="zh-CN" lang="zh-CN">简体中文</option>
+                        </select>
                     </div>
                     <div class="preference-row">
                         <div>
-                            <label for="turn-notifications">Notificaciones al finalizar un turno</label>
-                            <p id="notification-setting-help" class="settings-help">Elige cu&#225;ndo quieres que VS Code muestre un aviso.</p>
+                            <label for="save-history">Guardar historial local</label>
+                            <p id="history-setting-help" class="settings-help">Conserva conversaciones, borradores y mensajes en cola con sus adjuntos en este espacio de trabajo.</p>
                         </div>
-                        <select id="turn-notifications" aria-describedby="notification-setting-help" disabled>
+                        <input id="save-history" class="settings-switch" type="checkbox" role="switch" aria-describedby="history-setting-help">
+                    </div>
+                    <div class="preference-permission">
+                        <label for="turn-notifications">Avisos al finalizar un turno</label>
+                        <select id="turn-notifications" disabled>
                             <option value="always">Activadas</option>
                             <option value="background">Solo en segundo plano</option>
                             <option value="off">Desactivadas</option>
                         </select>
                     </div>
                     <button id="keybindings" class="quiet popup-row preference-shortcuts" type="button">${icon("keyboard")}Atajos de teclado</button>
-                    <h3 class="settings-subheading">${icon("shield")} Permisos por agente</h3>
+                </section>
+                <section class="settings-section" aria-labelledby="preferences-permissions">
+                    <h2 id="preferences-permissions">${icon("shield")} Permisos por agente</h2>
                     <div class="preference-permission">
                         <label for="approval-codex">Codex <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
                         <select id="approval-codex" aria-describedby="approval-codex-warning" disabled></select>
@@ -1020,10 +1265,14 @@ function render(css, script, logo, nonce, source, providerId) {
             <button id="retry-history-save" class="quiet" type="button" hidden>Reintentar guardado</button>
             <div id="conversation-bar" hidden>
                 <button id="back" class="quiet" type="button" aria-label="Volver al historial" title="Volver al historial">${icon("back")}</button>
+                ${icon("conversation")}
                 <h1 id="conversation-title"></h1>
                 <details id="chat-actions">
-                    <summary class="quiet" aria-label="Acciones de la conversaci&#243;n">&#8943;</summary>
+                    <summary class="quiet" aria-label="Acciones de la conversaci&#243;n" title="Acciones de la conversación">${icon("ellipsis")}</summary>
                     <div class="popup chat-actions">
+                        <button class="quiet" id="find-chat" type="button">${icon("search")} Buscar en este chat</button>
+                        <button class="quiet" id="handoff-chat" type="button">Continuar con otro agente</button>
+                        <button class="quiet" id="worktree-chat" type="button">Abrir en un worktree</button>
                         <button class="quiet" id="rename-chat" type="button">Renombrar</button>
                         <button class="quiet" id="pin-chat" type="button">Anclar</button>
                         <button class="quiet" id="archive-chat" type="button">Archivar</button>
@@ -1035,37 +1284,52 @@ function render(css, script, logo, nonce, source, providerId) {
                 </details>
             </div>
             <p id="conversation-loading" class="chat-status" role="status" hidden>Cargando conversaci&#243;n&#8230;</p>
-            <div id="transcript" aria-label="Conversation"></div>
+            <button id="pending-interaction" type="button" class="quiet" hidden></button>
+            <div id="chat-find" role="search" aria-label="Buscar en este chat" hidden>
+                <input id="chat-find-input" type="search" aria-label="Buscar en este chat" placeholder="Buscar en este chat">
+                <span id="chat-find-count" role="status"></span>
+                <button id="chat-find-prev" class="quiet" type="button" aria-label="Resultado anterior" title="Anterior (Mayús + Enter)">${icon("chevron")}</button>
+                <button id="chat-find-next" class="quiet" type="button" aria-label="Resultado siguiente" title="Siguiente (Enter)">${icon("chevron")}</button>
+                <button id="chat-find-close" class="quiet" type="button" aria-label="Cerrar búsqueda" title="Cerrar (Esc)">${icon("close")}</button>
+            </div>
+            <div id="transcript" aria-label="Conversación"></div>
+            <div class="scroll-end-anchor">
+                <button id="last-result" type="button" class="quiet" hidden>Último cierre</button>
+                <button id="scroll-end" type="button" class="quiet" title="Ir al último mensaje"
+                    aria-label="Ir al último mensaje" aria-controls="transcript" hidden>${icon("send")}</button>
+            </div>
             <div id="welcome" aria-hidden="true" hidden><img src="${logo}" alt=""></div>
             <div id="compose-area" class="compose-area" hidden>
                 <p id="chat-error" role="status" hidden></p>
-                <button id="retry" class="quiet" type="button" hidden title="Recuperar el mensaje anterior para volver a enviarlo">Preparar reintento</button>
-                <section id="composer-file-review" aria-label="Archivos modificados" hidden>
+                <button id="retry" class="quiet" type="button" hidden>${icon("refresh")} Reintentar turno</button>
+                <section id="composer-file-review" class="composer-file-review" aria-label="Archivos modificados" hidden>
                     <div class="composer-file-header">
-                        <button id="composer-file-toggle" type="button" class="quiet" aria-controls="composer-file-body" aria-expanded="true">
-                            ${icon("chevron")} <span id="composer-file-count"></span><span id="composer-file-totals"></span>
+                        <button id="composer-file-toggle" class="composer-file-toggle quiet" type="button" aria-controls="composer-file-body" aria-expanded="true">
+                            ${icon("chevron")} <span id="composer-file-count" class="composer-file-count"></span><span id="composer-file-totals" class="composer-file-totals"></span>
                         </button>
                         <div class="composer-file-actions">
-                            <button id="composer-file-diff" type="button"><span id="composer-file-diff-label">Ver cambios</span>${icon("web-link")}</button>
-                            <span id="composer-file-revert-control">
-                                <button id="composer-file-revert" type="button" class="quiet">${icon("history")}<span>Revertir</span></button>
+                            <button id="composer-file-diff" class="composer-file-diff" type="button"><span id="composer-file-diff-label" class="composer-file-diff-label">Ver cambios</span>${icon("web-link")}</button>
+                            <span id="composer-file-revert-control" class="composer-file-revert-control">
+                                <button id="composer-file-revert" class="composer-file-revert quiet" type="button">${icon("history")}<span>Revertir</span></button>
                             </span>
                         </div>
                     </div>
-                    <div id="composer-file-body">
-                        <ul id="composer-file-list" aria-label="Archivos del turno"></ul>
-                        <button id="composer-file-more" class="quiet" type="button" aria-controls="composer-file-list" aria-expanded="false" hidden><span></span>${icon("chevron")}</button>
+                    <div id="composer-file-body" class="composer-file-body">
+                        <ul id="composer-file-list" class="composer-file-list" aria-label="Archivos del turno"></ul>
+                        <button id="composer-file-more" class="composer-file-more quiet" type="button" aria-controls="composer-file-list" aria-expanded="false" hidden><span></span>${icon("chevron")}</button>
                     </div>
-                    <div id="composer-file-feedback" role="status" tabindex="-1" hidden></div>
+                    <div id="composer-file-feedback" class="composer-file-feedback" role="status" tabindex="-1" hidden></div>
                 </section>
+                <div id="limit-card" role="alert" hidden></div>
+                <div id="interaction-card" role="region" aria-live="polite" aria-label="Solicitud del agente" hidden></div>
                 <form id="composer">
                     <div id="follow-ups" aria-label="Mensajes en cola" hidden></div>
                     <div id="attachments" hidden></div>
-                    <details id="instruction-settings" hidden>
-                        <summary>Instrucciones del nuevo chat</summary>
-                        <textarea id="instructions" maxlength="4000" rows="2" aria-label="Instrucciones del nuevo chat"></textarea>
-                    </details>
-                    <textarea id="message" rows="2" maxlength="20000" aria-label="Mensaje" placeholder="¿Qué quieres hacer?"></textarea>
+                    <div id="draft-editor">
+                        <div id="draft-links" hidden></div>
+                        <textarea id="message" rows="2" maxlength="20000" aria-label="Mensaje" aria-autocomplete="list" aria-controls="command-menu" placeholder="¿Qué quieres hacer?"></textarea>
+                    </div>
+                    <div class="popup" id="command-menu" popover="manual" role="listbox" aria-label="Herramientas" data-logo="${logo}"></div>
                     <div class="composer-controls">
                         <button id="attach" class="quiet" type="button" aria-label="Adjuntar contexto" title="Abrir las opciones para adjuntar contexto" popovertarget="attach-menu">${icon("plus")}</button>
                         <div id="attach-menu" class="popup" popover>
@@ -1076,11 +1340,26 @@ function render(css, script, logo, nonce, source, providerId) {
                         <input id="files" type="file" multiple hidden>
                         <div id="composer-permissions"></div>
                         <div class="model-controls">
-                            <button id="model-picker" class="quiet" type="button" popovertarget="model-menu" title="Cambiar el modelo y el esfuerzo de razonamiento">Modelo</button>
+                            <button id="context-picker" type="button" class="quiet" popovertarget="context-menu" aria-label="Opciones de contexto">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <circle class="context-track" cx="12" cy="12" r="9"/>
+                                    <circle id="context-ring" cx="12" cy="12" r="9" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 12 12)"/>
+                                </svg>
+                            </button>
+                            <div id="context-menu" class="popup" popover>
+                                <strong>Contexto</strong>
+                                <button id="compact-context" type="button" class="quiet">Compactar contexto</button>
+                                <button id="branch-context" type="button" class="quiet">Nuevo chat con resumen</button>
+                            </div>
+                            <button id="model-picker" class="quiet" type="button" popovertarget="model-menu" title="Cambiar el modelo y el esfuerzo de razonamiento">
+                                <span id="model-picker-name">Modelo</span>
+                                <span id="model-picker-effort" hidden></span>
+                            </button>
                             <div id="model-menu" class="popup" popover>
+                                <button id="model-provider" class="quiet" type="button">Cambiar agente</button>
                                 <label for="model">Modelo</label>
                                 <select id="model"><option value="">Predeterminado</option></select>
-                                <label id="effort-label" for="effort" hidden>Esfuerzo de razonamiento</label>
+                                <label id="effort-label" for="effort" hidden>Esfuerzo</label>
                                 <select id="effort" hidden></select>
                             </div>
                         </div>
@@ -1110,9 +1389,10 @@ function render(css, script, logo, nonce, source, providerId) {
         </div>
     </main>
     </div>
+    ${modules.map(uri => `<script nonce="${nonce}" src="${uri}"></script>`).join("\n")}
     <script nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;
 }
 
-module.exports = { activate };
+module.exports = { activate, render, openFileLink };

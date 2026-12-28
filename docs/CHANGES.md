@@ -1,14 +1,76 @@
 # Changes
 
+## 0.3.0
+
+- Added turn summaries, approval and unread badges, a jump to the latest result and permission checks before queued messages start. [Turn notifications](features/chat.md#turn-notifications) are opt-in.
+
+## 0.2.1
+
+- Added draft link previews and a scrollable row of zoomable image attachments.
+
+- Added previews for public HTTPS links in chat on hover and keyboard focus.
+
+- Chat links open their file directly or reveal VSIX packages in the system file manager. File review controls open diffs.
+
+- Removed the turn details panel from chat. The turn header still shows duration and status.
+
+## 0.2.0
+
+- Refresh dynamic chat labels when the interface language changes, including open search results, queue pause reasons, attachments, model options and turn activity.
+
+- Straightened conversation history separators and aligned the stop and menu buttons with the active conversation title.
+
+- Added a shared [interface language setting](features/chat.md#interface-language) for Spanish, English and Simplified Chinese. It follows the VS Code display language by default.
+
+- Added editable handoffs between providers, Git worktree conversations and seven-day checkpoint recovery for locally saved chats. See [chat actions](features/chat.md#continue-a-conversation).
+
+- Turn summaries and the composer share the same modified-file list, totals, diff controls and restore actions.
+
+- Separated the provider toolbar from the conversation heading and made the history button and current chat title easier to distinguish.
+
+- When a visible turn finishes, the composer regains focus and the send button returns to full color even with an empty draft.
+
+- Markdown emphasis in chat messages now uses semibold text.
+
+- Command reviews group status and copy controls with their content. Long output expands in place.
+
+- Balanced hover and focus spacing in activity rows, menus, search and message actions. Long commands truncate before the disclosure icon.
+
+- Centered the queue count with its clock and disclosure icons.
+
+- The extension preloads the tool catalog at activation and reuses it across chat views.
+
+- Added local [slash suggestions for agents and skills](features/chat.md#find-agents-and-skills) in the composer.
+
+- Vertically centered directory paths beside file names in change reviews.
+
+- Account quota bars now show remaining capacity using the header preview style. Dropdown arrows align to the trailing edge.
+
+- Account and Preferences cards now expand to the full sidebar width with 10 px side margins.
+
+- Removed decorative side stripes from running chats, quota summaries and the active account card.
+
+- Highlighted the active chat account, removed the feature list and unified dropdown, search and action icons.
+
+- Reorganized the Account and Preferences tabs for the sidebar, with clearer session actions, quota and billing sections, and separate general and permission settings.
+
+- The model button shows the active reasoning effort as text beside the model name.
+
+- The chat automatically scrolls to show questions and approval requests.
+
+- Removed the new chat instructions field from the message composer and fixed session recovery so it no longer blocks sending messages.
+
+- Added workspace recovery, turn checkpoints with redo, a context meter and editable local handoff summaries. Split webview scripts by feature and added VS Code integration tests.
+
 - The file review card now separates status and line counts from diff and restore actions. Long reviews expand in place and restoration shows progress and the result.
 
-- The quota badge shows reported credits or remaining quota and refreshes from provider events or periodic account readings.
+- The toolbar shows a usage icon while included quota is available and displays the remaining balance when extra credits take over.
 
 - Added provider-specific account, subscription and credit shortcuts. Preferences groups approval controls by provider and uses an accessible switch for local history.
 
-- The **Cuenta** tab previews each provider?s account and quota and opens its session actions independently of the active chat provider. Saving applies the new chat provider.
+- The **Cuenta** tab previews each provider’s account and quota and opens its session actions independently of the active chat provider. Saving applies the new chat provider.
 
-- Turn activity shows a live timer above the response and becomes the turn?s single completion summary. Common formulas use a readable fallback, and patch blocks use a lighter surface.
+- Turn activity shows the current task above the response and becomes the turn’s single completion summary. Common formulas use a readable fallback, and patch blocks use a lighter surface.
 
 - Updated the [README](../README.md), [chat guide](features/chat.md) and [local installation steps](DEVELOPMENT.md#install-a-vsix) to match the current sidebar, provider settings and VSIX workflow.
 
@@ -52,7 +114,7 @@
 
 - The transcript follows VS Code typography and link states. The renderer adds inline emphasis, horizontal rules, readable LaTeX source, image zoom and retry, and colored diff lines.
 
-- Turn activity groups steps by category, shows elapsed time while running and opens on approval or the first failure. Command inspectors distinguish complete output from bounded captures and offer separate copy actions. Turn details show available usage and changed paths.
+- Turn activity groups steps by category and stays collapsed until the user opens it, including on approval and failure. Command inspectors distinguish complete output from bounded captures and offer separate copy actions. Turn details show available usage and changed paths.
 
 - The composer uses a clock to queue a follow-up and a send arrow to redirect an active turn. Composer controls explain their actions in tooltips.
 

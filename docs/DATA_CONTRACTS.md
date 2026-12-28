@@ -4,13 +4,18 @@ The Webview and extension host exchange messages with a `type` discriminator thr
 
 | Direction | Events | Payload or ownership |
 | --- | --- | --- |
+| Webview to host | `turn.started`, `turn.completed`, `turn.acknowledged` | Each event carries `turn_id` and `thread_id`. Start includes `queued_remaining`. Completion records `status` (ok, warn or needs_approval), `duration_ms`, `files_changed` and nullable `tests_summary`. Approval pauses the same turn. Acknowledgement uses focus, click or scroll. The Webview also emits local `turn.progress` with step_label and tool_summary. |
 | Webview to host | `select`, `refresh`, `login`, `logout`, `account` | Active provider selection and account actions. The host resolves the executable and validates the selected provider. |
+| Both directions | `tool-catalog` | The Webview requests local metadata without sending the draft. The host replies with a `tools` array of command, name, description, kind and personal flag. |
 | Both directions | `account-quota` | A request ID correlates the dialog request with the active provider name, status and available quota windows. Reset times use Unix seconds. Copilot also reports counts and unlimited entitlements when available. |
 | Host to Webview | `quota-indicator` | Latest quota windows for the active account. The toolbar uses them to show or clear the quota warning. |
 | Webview to host | `claude-native-usage` | Opens Claude Code in a terminal to consult `/usage` for the connected account. |
 | Webview to host | `send`, `stop`, `models` | Conversation identifier, text, image data URLs, optional attached text, prior transcript, instructions, model, effort and permission mode. |
 | Host to Webview | `models`, `sent`, `delta`, `reply`, `activity`, `usage`, `done` | Shared provider events. Item identifiers correlate response and tool updates within a turn. Activity can include tool kind, a short description, execution metrics and reported file changes. Usage fields depend on the adapter. |
 | Both directions | `image-preview` | Request ID and local image path, with an optional bounded data URL in the reply. The host resolves the real path inside a local workspace folder. |
+| Host to Webview | `interaction`, `interaction-end` | Temporary permission or question cards keyed by a request ID. Completion, withdrawal or cancellation invalidates the ID. |
+| Webview to host | `interaction-answer` | Explicit allow/deny or one answer list per question. Original permission data stays with the host. |
+| Host to Webview | `done.limit` | Optional quota, rate or context category and optional reset time in Unix seconds. |
 | Host to Webview | `turn-waiting` | Indicates a pending VS Code approval or question for the active turn. The terminal `done` event carries the elapsed milliseconds when the provider started the turn. It can flag unconfirmed cancellation so the Webview pauses queued follow-ups. |
 | Both directions | `provider-history`, `provider-thread` | Codex thread summaries for the current workspace and the latest messages read on demand. A subsequent send can reference a listed thread ID to resume that session. |
 | Both directions | `history-load`, `history-action` | Persisted entries or a confirmed rename or deletion. |
@@ -22,11 +27,15 @@ The Webview and extension host exchange messages with a `type` discriminator thr
 | Location | Data |
 | --- | --- |
 | VS Code global state | `activeProvider` and `approvalDefaults` for Codex and Claude Code |
+| VS Code application setting | `aiCore.interfaceLanguage` accepts `auto` (default), `es`, `en` or `zh-CN`. Automatic mode maps VS Code display locales to Spanish, Simplified Chinese or English, with English as the fallback. The Webview requests changes with `save-language` and receives confirmed updates through `interface-language`. |
 | VS Code workspace state | `chatHistorySnapshot` stores the persistence setting and entries together. Older installations can load `chatHistoryEnabled` and `chatHistory`. |
+| VS Code workspace state | `chatRecovery` stores drafts, queue order, attachments and interrupted submission data while local history is enabled. Saves are coalesced over 200 ms. The limit is 16 million serialized characters. Oversized payloads omit attachments with a warning and block automatic dispatch of affected queued items. |
+| Extension host and workspace state | With local history enabled, `chatHistorySnapshot.checkpoints` holds referenced before/after pairs for up to seven days. The Webview receives IDs, expiry and eligibility. The 16 million character history limit applies to entries separately. |
+| VS Code global state | `worktreeDraft.` plus the destination folder holds the provider and editable summary for transfer between windows, including when history is disabled. The destination consumes it once. Unclaimed drafts expire after ten minutes and are cleaned on activation. |
 | Webview memory | Conversations, drafts, queued follow-ups, attached contents, transient tool details and per-conversation permission selections |
 | Provider CLI | Authentication, native sessions and provider-controlled retention |
 
-Each history entry is keyed by a stable conversation ID. Entries carry a provider, title, archive and pin flags, optional instructions, ordered records, `createdAt` and `updatedAt` timestamps in Unix milliseconds, and a `lastMessageId` pointer. Records distinguish user messages, assistant messages and tool or turn metadata. New user messages include `sentAt` in Unix milliseconds. Older entries can lack dates. The saved projection omits image payloads, attached file contents and tool previews. The host limits a history snapshot to 16,000,000 serialized characters. Codex thread references identify listed sessions in the Webview. Raw protocol payloads stay inside their adapters. Conversation export supports Markdown and JSON and excludes binary attachments.
+Each history entry is keyed by a stable conversation ID. Entries carry a provider, title, archive and pin flags, optional instructions, ordered records, `createdAt` and `updatedAt` timestamps in Unix milliseconds, and a `lastMessageId` pointer. Records distinguish user messages, assistant messages and tool or turn metadata. New user messages include `sentAt` in Unix milliseconds. Older entries can lack dates. The transcript projection includes resumable session identifiers when available, measured context and optional edited summaries. It omits image payloads, attached file contents and tool previews. The host limits a history snapshot to 16,000,000 serialized characters. Codex thread references identify listed sessions in the Webview. Raw protocol payloads stay inside their adapters. Conversation export supports Markdown and JSON and excludes binary attachments.
 
 ## Trust boundaries
 

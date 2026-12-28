@@ -16,10 +16,10 @@ function node(tag) {
 }
 
 test('Markdown preserves readable formula source and renders prose structure', () => {
-    const source = readFileSync(join(__dirname, '../media/chat.js'), 'utf8');
+    const source = readFileSync(join(__dirname, '../media/markdown.js'), 'utf8');
     const render = vm.runInNewContext(
-        source.slice(source.indexOf('function readableFormula('), source.indexOf('function addMessage(')) + '\nrenderReply',
-        { document: { createElement: node }, artifactPreviews: new Map(), addInlineLink: () => false },
+        source.slice(source.indexOf('function readableFormula('), source.length) + '\nrenderReply',
+        { uiText: require('../media/language').uiText, document: { createElement: node }, artifactPreviews: new Map(), addInlineLink: () => false },
     );
     const body = node('div');
     render(body, '# Heading\n\n*Italic* and ~~discarded~~.\n\n---\n\n> Quoted\n\n$$\nx^2\n$$\n\nA | B\n--- | ---\nx | y');

@@ -38,13 +38,18 @@ test('monthly-only, unlimited and expired readings do not invent short quota', (
     assert.equal(stale.remaining, null);
 });
 
-test('quota badge counts reported credits and falls back to fresh percentages', () => {
-    const badge = vm.runInNewContext(source.slice(start, end) + '\nquotaBadgeMetric');
+test('toolbar shows a balance only when extra credits are the active route', () => {
+    const badge = vm.runInNewContext(source.slice(start, end) + '\nquotaBadgeCredits');
     const wallet = { kind: 'extra', available: true, balance: 217.01 };
     const copilot = { ...long, unit: 'credits', limit: 500, used: 80 };
-    assert.equal(badge(summarize([short, long, wallet], undefined, now).rows, now).value, 217.01);
-    assert.equal(badge(summarize([copilot], undefined, now).rows, now).value, 420);
-    assert.equal(badge(summarize([short, long], undefined, now).rows, now).value, 52);
-    assert.equal(badge(summarize([short], undefined, now).rows, now + 301000), null);
-    assert.equal(badge(summarize([{ ...wallet, balance: 0, available: false }], undefined, now).rows, now).value, 0);
+    assert.equal(badge(summarize([short, long, wallet], true, now)), null);
+    assert.equal(badge(summarize([copilot], undefined, now)), null);
+    assert.equal(badge(summarize([wallet], undefined, now)), null);
+    assert.equal(badge(summarize([short, wallet], false, now)), 217.01);
+    for (const window of [short, long]) {
+        const exhausted = { ...window, usedPercent: 100 };
+        assert.equal(badge(summarize([exhausted, wallet], undefined, now)), 217.01);
+        assert.equal(badge(summarize([exhausted, { ...wallet, available: false }], undefined, now)), null);
+    }
+    assert.equal(badge(summarize([{ ...short, usedPercent: 100 }, wallet], undefined, now + 301000)), null);
 });
