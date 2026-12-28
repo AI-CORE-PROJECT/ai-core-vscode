@@ -37,7 +37,7 @@ const proseIcons = new Map([
 ].flatMap(([characters, ...spec]) => Array.from(characters, character => [character, spec])));
 
 function appendProse(container, text) {
-    const fragments = text.split(/((?:[✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?)|(?<![\w./\\-])(?:LICENSE|LICENCE|COPYING|NOTICE|README|CHANGELOG|CONTRIBUTING|AUTHORS|Makefile|Dockerfile|Jenkinsfile|Procfile|Gemfile)(?![\w/\\-]|\.\w))/u);
+    const fragments = text.split(/((?:[✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?))/u);
     for (const fragment of fragments) {
         if (!fragment) continue;
         const spec = proseIcons.get(fragment.replace(/\uFE0F$/, ''));
@@ -51,7 +51,7 @@ function appendProse(container, text) {
             glyph.title = uiText(label);
             glyph.append(icon('lucide-' + name));
             container.append(glyph);
-        } else if (fragments.length === 1 || !projectReference(fragment) || !addInlineLink(container, fragment, fragment)) {
+        } else {
             container.append(fragment);
         }
     }
@@ -79,9 +79,9 @@ function appendInline(container, text, format = true) {
         }
         if (format && token.startsWith('`') && token.endsWith('`') && token.length > 2) {
             const value = token.slice(1, -1);
-            if (inlineFile(value) && addInlineLink(container, value, value)) continue;
-            if (/^(?:[a-z]:[\\/]|\/[a-z]:\/|file:\/\/\/)/i.test(value) && addInlineLink(container, value, value)) continue;
-            if (/^[^<>\r\n]+\.[\w-]+(?::L?\d+|#L\d+)$/i.test(value) && addInlineLink(container, value, value)) continue;
+            if (inlineFile(value) && addInlineLink(container, value, value, true)) continue;
+            if (/^(?:[a-z]:[\\/]|\/[a-z]:\/|file:\/\/\/)/i.test(value) && addInlineLink(container, value, value, true)) continue;
+            if (/^[^<>\r\n]+\.[\w-]+(?::L?\d+|#L\d+)$/i.test(value) && addInlineLink(container, value, value, true)) continue;
             const code = document.createElement('code');
             code.textContent = value;
             container.append(code);

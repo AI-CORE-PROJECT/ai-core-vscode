@@ -4,7 +4,7 @@ The Webview and extension host exchange messages with a `type` discriminator thr
 
 | Direction | Events | Payload or ownership |
 | --- | --- | --- |
-| Webview to host | `turn.started`, `turn.completed`, `turn.acknowledged` | Each event carries `turn_id` and `thread_id`. Start includes `queued_remaining`. Completion records `status` (ok, warn or needs_approval), `duration_ms`, `files_changed` and nullable `tests_summary`. Approval pauses the same turn. Acknowledgement uses focus, click or scroll. The Webview also emits local `turn.progress` with step_label and tool_summary. |
+| Webview to host | `turn.started`, `turn.waiting`, `turn.completed`, `turn.acknowledged` | Each event carries `turn_id` and `thread_id`. Start includes `queued_remaining`. Waiting reports `needs_input` or `needs_approval` for the same turn. Completion records `status` (ok or warn), `duration_ms`, `files_changed` and nullable `tests_summary`. An `unfinished` flag suppresses alerts for incomplete work. Acknowledgement uses focus, click or scroll. The Webview also emits local `turn.progress` with step_label and tool_summary. |
 | Webview to host | `select`, `refresh`, `login`, `logout`, `account` | Active provider selection and account actions. The host resolves the executable and validates the selected provider. |
 | Both directions | `tool-catalog` | The Webview requests local metadata without sending the draft. The host replies with a `tools` array of command, name, description, kind and personal flag. |
 | Both directions | `account-quota` | A request ID correlates the dialog request with the active provider name, status and available quota windows. Reset times use Unix seconds. Copilot also reports counts and unlimited entitlements when available. |

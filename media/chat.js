@@ -318,6 +318,12 @@ for (const [index, tab] of settingsTabs.entries()) {
 }
 
 function refreshSettingsForm() {
+    get('notification-help').textContent = notificationsSetting.disabled ? '' : uiText({
+        always: 'Avisa al finalizar cada tarea. Si VS Code está en segundo plano, Windows muestra el aviso.',
+        background: 'Avisa al terminar si estás fuera del chat. Si usas otra aplicación, Windows muestra el aviso.',
+        important: 'Avisa solo si la tarea termina con errores o advertencias.',
+        off: 'Solo verás los indicadores de actividad pendiente en AI-CORE.',
+    }[notificationsSetting.value]);
     const approvalChanged = [...approvalSettings].some(([id, field]) =>
         !field.disabled && field.value !== defaultApprovals?.[id]);
     const dirty = languageSetting.value !== languagePreference || approvalChanged || (!busy && !submitting && provider.value !== appliedProvider) ||
@@ -693,7 +699,8 @@ function showLinkTooltip(anchor, target) {
     linkTooltip.classList.toggle('chat-link-preview', web);
     linkTooltip.setAttribute('role', web ? 'group' : 'tooltip');
     linkTooltip.hidden = false;
-    anchor.after(linkTooltip);
+    if (draftLinks.contains(anchor)) input.after(linkTooltip);
+    else anchor.after(linkTooltip);
     if (!web) {
         linkTooltip.textContent = target;
         anchor.setAttribute('aria-describedby', linkTooltip.id);
@@ -728,9 +735,90 @@ document.addEventListener('keydown', event => {
     }
 });
 
-function addInlineLink(container, label, target) {
+const pendingFileLinks = new Map();
+const fileLinkBatches = new Map();
+let linkCheckTimer;
+
+function checkPendingFiles() {
+    linkCheckTimer = undefined;
+    const entries = [...pendingFileLinks];
+    pendingFileLinks.clear();
+    for (let i = 0; i < entries.length; i += 64) {
+        const batch = entries.slice(i, i + 64);
+        const id = crypto.randomUUID();
+        fileLinkBatches.set(id, batch);
+        vscode.postMessage({ type: 'validate-file-links', id, targets: batch.map(([target]) => target) });
+    }
+}
+
+function refreshFileReferences() {
+    const preferred = new Map();
+    const duplicates = new Set();
+    const references = document.querySelectorAll('[data-file-reference]');
+    for (const reference of references) {
+        const article = reference.closest('.assistant-message');
+        if (!article || !reference.fileKey) continue;
+        const scope = article.dataset.prompt ?? (turnStream?.contains(article) ? 'live' : article);
+        if (!preferred.has(scope)) preferred.set(scope, new Map());
+        const files = preferred.get(scope);
+        const previous = files.get(reference.fileKey);
+        if (!previous || (previous.implicit && !reference.implicit)) {
+            if (previous) duplicates.add(previous);
+            files.set(reference.fileKey, reference);
+        } else {
+            duplicates.add(reference);
+        }
+    }
+    for (const reference of references) {
+        const enabled = reference.fileKey && !duplicates.has(reference);
+        if (enabled && !reference.querySelector('a')) {
+            reference.replaceChildren();
+            appendVerifiedLink(reference, reference.label, reference.dataset.fileReference, false);
+        } else if (!enabled && reference.querySelector('a')) {
+            reference.replaceChildren(reference.fallback);
+        }
+    }
+}
+
+window.addEventListener('message', ({ data }) => {
+    if (data.type === 'validated-file-links') {
+        const batch = fileLinkBatches.get(data.id);
+        if (!batch) return;
+        fileLinkBatches.delete(data.id);
+        batch.forEach(([, nodes], index) => {
+            for (const node of nodes) node.fileKey = data.keys[index];
+        });
+        refreshFileReferences();
+    } else if (data.type === 'file-link-unavailable') {
+        for (const node of document.querySelectorAll('[data-file-reference]')) {
+            if (node.dataset.fileReference === data.target) node.fileKey = null;
+        }
+        refreshFileReferences();
+    }
+});
+
+function addInlineLink(container, label, target, implicit = false) {
     const web = /^https?:\/\//i.test(target);
     if (!web && !projectReference(target) && !/^(?:file:\/\/\/|[a-z]:[\\/]|\/(?!\/)|\.{1,2}[\\/]|[\w.-][^:\\]*[\\/]|[\w.-]+\.[\w-]+(?::L?\d+(?::\d+)?|#L\d+)?$)/i.test(target)) return false;
+    if (web) {
+        if (!URL.canParse(target)) return false;
+        return appendVerifiedLink(container, label, target, true);
+    }
+    const reference = document.createElement('span');
+    reference.dataset.fileReference = target;
+    reference.label = label;
+    reference.implicit = implicit;
+    reference.fallback = document.createElement(implicit ? 'code' : 'span');
+    reference.fallback.textContent = label;
+    reference.append(reference.fallback);
+    container.append(reference);
+    if (!pendingFileLinks.has(target)) pendingFileLinks.set(target, []);
+    pendingFileLinks.get(target).push(reference);
+    linkCheckTimer ??= setTimeout(checkPendingFiles, 80);
+    return true;
+}
+
+function appendVerifiedLink(container, label, target, web) {
     const anchor = document.createElement('a');
     anchor.className = 'chat-link';
     anchor.dataset.kind = web ? 'web' : 'file';
@@ -849,25 +937,67 @@ function turnDuration(milliseconds) {
     return seconds < 60 ? seconds + ' s' : Math.floor(seconds / 60) + ' min ' + seconds % 60 + ' s';
 }
 
+const draftLinks = get('draft-links');
 let renderedDraft;
+function syncDraftScroll() {
+    if (draftLinks.hidden) return;
+    draftLinks.style.width = input.clientWidth + 'px';
+    draftLinks.scrollTop = input.scrollTop;
+    draftLinks.scrollLeft = input.scrollLeft;
+}
+
 function renderDraftLinks() {
     if (renderedDraft === input.value) return;
     renderedDraft = input.value;
-    const links = get('draft-links');
-    if (tooltipLink && links.contains(tooltipLink)) hideLinkTooltip();
-    links.replaceChildren();
-    const urls = new Set();
-    for (const [value] of input.value.matchAll(/https?:\/\/[^\s<>"\x60]+/gi)) {
+    if (tooltipLink && draftLinks.contains(tooltipLink)) hideLinkTooltip();
+    const content = document.createDocumentFragment();
+    let offset = 0;
+    for (const match of renderedDraft.matchAll(/https?:\/\/[^\s<>"\x60]+/gi)) {
+        const value = match[0];
         const target = value.replace(/[.,!?;:\]]+$/, '').replace(/\)+$/, suffix => {
             const balance = value.split('(').length - value.split(')').length;
             return suffix.slice(0, Math.max(0, suffix.length + Math.min(0, balance)));
         });
-        if (URL.canParse(target)) urls.add(target);
+        if (!URL.canParse(target)) continue;
+        const anchor = document.createElement('a');
+        anchor.dataset.kind = 'web';
+        anchor.href = target;
+        anchor.rel = 'noopener noreferrer';
+        anchor.textContent = target;
+        anchor.addEventListener('focus', () => showLinkTooltip(anchor, target));
+        anchor.addEventListener('blur', scheduleLinkTooltipClose);
+        content.append(renderedDraft.slice(offset, match.index), anchor);
+        offset = match.index + target.length;
     }
-    for (const url of urls) addInlineLink(links, url, url);
-    links.hidden = !urls.size;
-    input.parentElement.classList.toggle('single-link', urls.has(input.value));
+    if (offset) content.append(renderedDraft.slice(offset));
+    draftLinks.hidden = !offset;
+    draftLinks.replaceChildren(content);
+    syncDraftScroll();
 }
+
+function draftLinkAt(event) {
+    if (draftLinks.hidden) return;
+    for (const link of draftLinks.querySelectorAll('a')) {
+        for (const rect of link.getClientRects()) {
+            if (event.clientX >= rect.left && event.clientX < rect.right &&
+                event.clientY >= rect.top && event.clientY < rect.bottom) return link;
+        }
+    }
+}
+
+new ResizeObserver(syncDraftScroll).observe(input);
+input.addEventListener('scroll', () => {
+    syncDraftScroll();
+    if (draftLinks.contains(tooltipLink)) hideLinkTooltip();
+});
+input.addEventListener('mousemove', event => {
+    const link = !event.buttons && draftLinkAt(event);
+    if (link) showLinkTooltip(link, link.href);
+    else if (draftLinks.contains(tooltipLink)) scheduleLinkTooltipClose();
+});
+input.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey) draftLinkAt(event)?.click();
+});
 
 function updateControls() {
     renderDraftLinks();
@@ -1094,11 +1224,6 @@ get('open-tab-context').addEventListener('click', () => {
 get('files').addEventListener('change', event => {
     void attachImages([...event.target.files]);
     event.target.value = '';
-});
-input.addEventListener('mouseenter', () => {
-    if (!input.parentElement.classList.contains('single-link')) return;
-    const link = get('draft-links').querySelector('a');
-    if (link) showLinkTooltip(link, link.href);
 });
 input.addEventListener('mouseleave', scheduleLinkTooltipClose);
 input.addEventListener('paste', event => {
@@ -1691,7 +1816,10 @@ function renderTranscript(latestState = null, scrollToEnd = true) {
             if (full) full.open = saved.full;
         }
     }
-    if (conversation === turnConversation && turnStream) transcript.append(turnStream);
+    if (conversation === turnConversation && turnStream) {
+        transcript.append(turnStream);
+        refreshFileReferences();
+    }
     get('welcome').hidden = !!transcript.childElementCount || !conversation;
     if (scrollToEnd) scrollTranscriptToEnd();
 }
@@ -1717,15 +1845,17 @@ function verifiedTests() {
     return null;
 }
 
-function reportTurn(status, duration, focusAtEnd, outcome) {
+function reportTurn(status, duration, focusAtEnd, outcome, unfinished = false) {
     const summary = {
         status, duration_ms: Math.max(0, Math.round(duration)),
         files_changed: collectChangedFiles(turnItems).length, tests_summary: verifiedTests(),
     };
-    const focused = conversation === turnConversation && document.hasFocus() && !document.hidden &&
-        !document.querySelector('dialog[open]') && focusAtEnd;
-    pendingResults.set(turnConversation, { id: activeTurnId, approval: status === 'needs_approval' });
-    turnEvent('turn.completed', { ...summary, focused, outcome });
+    const chatFocused = conversation === turnConversation && document.hasFocus() && !document.hidden &&
+        !document.querySelector('dialog[open]');
+    const focused = chatFocused && focusAtEnd;
+    const waiting = status === 'needs_approval' || status === 'needs_input';
+    pendingResults.set(turnConversation, { id: activeTurnId, waiting });
+    turnEvent(waiting ? 'turn.waiting' : 'turn.completed', { ...summary, focused, chatFocused, outcome, unfinished });
     if (focused) acknowledgeTurn(turnConversation, 'focus');
     return { ...summary, turn_id: activeTurnId, unread: !focused };
 }
@@ -1804,7 +1934,23 @@ function scrollTranscriptToEnd() {
     });
 }
 
-function openConversation(id, removing = false) {
+function revealTurn(turnId) {
+    const summary = [...transcript.querySelectorAll('.activity-completed[data-turn-id]')]
+        .find(node => node.dataset.turnId === turnId);
+    const prompt = summary?.dataset.prompt ?? String(currentEntry()?.records.findIndex(record => record.id === turnId));
+    const reply = [...transcript.querySelectorAll('.assistant-message[data-prompt]')]
+        .findLast(article => article.dataset.prompt === prompt);
+    const target = reply ?? summary;
+    if (target) {
+        const reveal = () => target.scrollIntoView({ block: 'start' });
+        reveal();
+        // Run after any pending scroll-to-bottom from transcript restoration.
+        requestAnimationFrame(() => { if (transcript.contains(target)) reveal(); });
+    } else scrollTranscriptToEnd();
+    if (pendingResults.get(conversation)?.id === turnId) acknowledgeTurn(conversation, 'click');
+}
+
+function openConversation(id, removing = false, targetTurn) {
     if ((!removing && (submitting || readingImages)) || id === conversation) return;
     if (conversation) {
         if (input.value || attachments.length || fileContext.length) {
@@ -1834,9 +1980,10 @@ function openConversation(id, removing = false) {
     const showTranscript = () => {
         transcriptLoad = undefined;
         const position = transcriptPositions.get(id);
-        renderTranscript(null, position === undefined);
+        renderTranscript(null, position === undefined && !targetTurn);
         get('conversation-loading').hidden = true;
         if (position !== undefined) transcript.scrollTop = position;
+        if (targetTurn) revealTurn(targetTurn);
         updateControls();
     };
     const entry = currentEntry();
@@ -2735,10 +2882,12 @@ window.addEventListener('message', ({ data }) => {
             break;
         }
         case 'focus-turn':
-            if (conversations.has(data.thread_id)) openConversation(data.thread_id);
+            if (conversation === data.thread_id) revealTurn(data.turn_id);
+            else if (conversations.has(data.thread_id)) openConversation(data.thread_id, false, data.turn_id);
             break;
         case 'turn-waiting':
             if (turnStatus) {
+                const alreadyWaiting = !!turnStatus.dataset.waiting;
                 turnActivity.approvalScope.textContent = data.waiting ? data.scope || '' : '';
                 turnActivity.approvalScope.hidden = !turnActivity.approvalScope.textContent;
                 if (data.waiting) {
@@ -2752,9 +2901,9 @@ window.addEventListener('message', ({ data }) => {
                 if (data.waiting) turnStatus.textContent =
                     data.kind === 'input' ? uiText('Esperando tu respuesta') : uiText('Requiere aprobación');
                 else updateActivityGroup(turnActivity);
-                if (data.waiting && data.kind !== 'input') {
-                    reportTurn('needs_approval', performance.now() - turnStarted, true);
-                } else if (pendingResults.get(turnConversation)?.approval) {
+                if (data.waiting && !alreadyWaiting) {
+                    reportTurn(data.kind === 'input' ? 'needs_input' : 'needs_approval', performance.now() - turnStarted, true);
+                } else if (!data.waiting && pendingResults.get(turnConversation)?.waiting) {
                     acknowledgeTurn(turnConversation, 'click');
                 }
                 renderHistory();
@@ -2855,7 +3004,8 @@ window.addEventListener('message', ({ data }) => {
             const elapsed = turnStatus ? data.durationMs ?? (performance.now() - turnStarted) : undefined;
             const duration = elapsed !== undefined ? ' \u00b7 ' + turnDuration(elapsed) : '';
             const result = uiText(outcome) + duration;
-            const completion = turnStatus && reportTurn(warning ? 'warn' : 'ok', elapsed, follow, outcome);
+            const completion = turnStatus && reportTurn(warning ? 'warn' : 'ok', elapsed, follow, outcome,
+                !!(data.interrupted || data.cancellationUnconfirmed || data.parallelWork || data.truncated));
             if (completion?.unread) backgroundTurnResults.set(finished, result);
             if (visible && !follow && completion) {
                 lastResult.textContent = uiText('Último cierre');

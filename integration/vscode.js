@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { join } = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { render, openFileLink } = require('../src/extension');
+const { render, openFileLink, validateFileLinks } = require('../src/extension');
 const { registerFileIcons } = require('../src/file-icons');
 const { Checkpoints } = require('../src/checkpoints');
 const { registerTurnReview } = require('../src/turn-review');
@@ -79,7 +79,15 @@ async function chat(provider) {
     const html = render(uri('chat.css'), uri('chat.js'), uri('ai-core.svg'), nonce, web.cspSource, provider,
         ['language.js', 'file-icons.js', 'session.js', 'context.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(uri), initialLanguage, 'auto');
     const script = `<script nonce="${nonce}">
+    (async () => {
     try {
+        async function waitForLinks() {
+            const deadline = performance.now() + 3000;
+            while (pendingFileLinks.size || fileLinkBatches.size) {
+                if (performance.now() > deadline) throw new Error('File validation timeout');
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+        }
         const send = data => window.dispatchEvent(new MessageEvent('message', { data }));
         const check = (v, msg) => { if (!v) throw new Error(msg); };
         const provider = '${provider}';
@@ -88,7 +96,7 @@ async function chat(provider) {
         const entry = { provider, title: 'Sample', records: [{ role: 'user', text: 'test', id: 'm' }] };
         send({ type: 'account-profile', provider, name: provider, status: 'connected', plan: 'plus' });
         send({ type: 'history-load', entries: [[id, entry]], persistent: true,
-            recovery: { drafts: [[id, draft]], queues: [[id, { items: [draft] }]],
+            recovery: { drafts: [[id, draft]], queues: [[id, { items: [{ ...draft }] }]],
                 running: { id, submission: draft, messageId: 'm', partial: 'Partial' } } });
         if (provider === 'codex') send({ type: 'provider-history', provider, entries: [] });
         check(!get('startup'), 'startup');
@@ -252,7 +260,10 @@ async function chat(provider) {
         renderReply(prose, ['El fichero ' + tick + 'LICENSE' + tick + ' y ' + tick + 'README.md' + tick + '.',
             'LICENSE y [guía](LICENSE).', '', fence + 'js', 'const value = "✅";', fence, '',
             'Estado | Modelo', '--- | ---', ...Array(32).fill('✅ | Prueba')].join('\\n'));
-        check(prose.querySelectorAll('a[data-kind="file"]').length === 4, 'project file references');
+        await waitForLinks();
+        check(prose.querySelectorAll('a[data-kind="file"]').length === 1 &&
+            prose.querySelector('a').textContent === 'guía' && prose.textContent.includes('README.md'),
+            'only explicit, existing file linked once');
         prose.querySelector('a').click();
         const webLinkExample = document.createElement('p');
         prose.append(webLinkExample);
@@ -276,8 +287,25 @@ async function chat(provider) {
         const previousDraft = input.value;
         input.value = previewDestination;
         input.dispatchEvent(new Event('input'));
-        check(get('draft-links').querySelector('a')?.href === previewDestination &&
-            input.value === previewDestination && input.parentElement.classList.contains('single-link'), 'draft URL');
+        const draftLayer = get('draft-links');
+        check(draftLayer.querySelector('a')?.href === previewDestination &&
+            draftLayer.textContent === input.value && getComputedStyle(draftLayer).position === 'absolute', 'inline draft URL');
+        const anotherUrl = 'https://example.test/next';
+        const mixed = 'Compare ' + previewDestination + ', (' + anotherUrl + ').\\n' + previewDestination;
+        input.value = mixed;
+        input.dispatchEvent(new Event('input'));
+        const draftAnchors = draftLayer.querySelectorAll('a');
+        check(draftAnchors.length === 3 && draftAnchors[1].href === anotherUrl &&
+            draftLayer.textContent === mixed && input.value === mixed, 'multiple links keep order, punctuation and repetitions');
+        const linkRect = draftAnchors[1].getClientRects()[0];
+        input.dispatchEvent(new MouseEvent('mousemove', { clientX: linkRect.left + 2, clientY: linkRect.top + 2 }));
+        check(!linkTooltip.hidden && linkTooltip.querySelector('a').href === anotherUrl, 'hover targets the correct URL');
+        input.value = (mixed + '\\n').repeat(12);
+        input.dispatchEvent(new Event('input'));
+        input.scrollTop = input.scrollHeight;
+        input.dispatchEvent(new Event('scroll'));
+        check(linkTooltip.hidden && input.scrollTop > 0 && Math.abs(input.scrollTop - draftLayer.scrollTop) <= 1,
+            'long drafts keep inline links aligned');
         input.value = previousDraft;
         input.dispatchEvent(new Event('input'));
         const originalPhotos = attachments;
@@ -390,8 +418,37 @@ async function chat(provider) {
         menu.querySelector('[aria-label="Editar"]').click();
         const editor = document.querySelector('.queue-item textarea');
         check(editor.value === draft.text, 'edit selected message');
-        editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
         const queue = followUps.get(id);
+        const originalMessage = editor.value;
+        const editPanel = get('follow-ups');
+        editPanel.style.width = '220px';
+        const shortHeight = editor.clientHeight;
+        editor.value = 'Long queued message '.repeat(60);
+        editor.dispatchEvent(new Event('input'));
+        const editButtons = editPanel.querySelectorAll('.queue-edit-actions button');
+        check(editButtons.length === 2 && editButtons[0].offsetTop === editButtons[1].offsetTop &&
+            editor.clientHeight >= shortHeight && editor.scrollHeight > editor.clientHeight &&
+            editor.scrollWidth <= editor.clientWidth && getComputedStyle(editor).resize === 'none', 'narrow queue editor');
+        editor.setSelectionRange(42, 48);
+        editor.scrollTop = 30;
+        renderFollowUps();
+        const refreshed = editPanel.querySelector('textarea');
+        check(refreshed.selectionStart === 42 && refreshed.selectionEnd === 48 && refreshed.scrollTop === 30, 'queue selection and scroll');
+        editPanel.querySelector('.queue-edit-actions button').click();
+        check(queue.items[0].text === originalMessage && !queue.items[0].editing, 'cancel keeps queued message');
+        editPanel.style.removeProperty('width');
+        const editQueued = () => {
+            editPanel.querySelector('.queue-more').click();
+            editPanel.querySelector('.queue-options [aria-label="Editar"]').click();
+            return editPanel.querySelector('textarea');
+        };
+        editQueued().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        const revised = editQueued();
+        revised.value = 'Updated instruction';
+        revised.dispatchEvent(new Event('input'));
+        revised.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }));
+        check(queue.items[0].text === 'Updated instruction' && !queue.items[0].editing, 'save queued edit with shortcut');
+        check(input.value === originalMessage, 'queue edit preserves composer draft');
         queue.items.push({ ...draft, text: 'another' });
         queue.collapsed = false;
         renderFollowUps();
@@ -483,8 +540,8 @@ async function chat(provider) {
         get('send').click();
         send({ type: 'sent', text: 'Sample turn', images: [] });
         const turnEvents = [];
-        for (const name of ['turn.progress', 'turn.completed', 'turn.acknowledged']) {
-            window.addEventListener(name, event => turnEvents.push(event.detail));
+        for (const name of ['turn.progress', 'turn.waiting', 'turn.completed', 'turn.acknowledged']) {
+            window.addEventListener(name, event => turnEvents.push({ ...event.detail, type: name }));
         }
         const runningChat = conversation;
         openStart();
@@ -500,6 +557,8 @@ async function chat(provider) {
             changes: [{ path: 'example/sample.js', operation: 'update', added: 2, removed: 1 }] });
         send({ type: 'activity', item: 'synthetic-tests', kind: 'command', status: 'completed',
             exitCode: 0, heading: 'node --test', detail: 'ℹ pass 7\\nℹ fail 0' });
+        send({ type: 'reply', item: 'intermediate', text: 'Checking changes' });
+        send({ type: 'reply', item: 'final', text: 'Final answer ' + 'sample text '.repeat(800) });
         get('setup').focus();
         send({ type: 'done', durationMs: 1200 });
         const completion = currentEntry().records.at(-1).completion;
@@ -507,6 +566,12 @@ async function chat(provider) {
             completion.tests_summary?.passed === 7 && transcript.querySelector('.turn-metrics') &&
             turnEvents.some(event => event.turn_id === completion.turn_id && event.status === 'ok'),
             'structured completion and verified metrics');
+        const resultSummary = [...transcript.querySelectorAll('.assistant-message')].at(-1);
+        let revealedResult = false;
+        resultSummary.scrollIntoView = options => { revealedResult = options.block === 'start' && resultSummary.textContent.includes('Final answer'); };
+        send({ type: 'focus-turn', thread_id: runningChat, turn_id: completion.turn_id });
+        delete resultSummary.scrollIntoView;
+        check(revealedResult, 'notification reveals the matching result in the current conversation');
         check(document.activeElement === input && !input.value && get('send').disabled &&
             !get('send').hidden && getComputedStyle(get('send')).opacity === '1', 'completed turn restores composer');
         const completedCard = transcript.querySelector('.turn-review:not(.historical-file-review)');
@@ -515,6 +580,12 @@ async function chat(provider) {
             completedCard.querySelector('.composer-file-totals').textContent === get('composer-file-totals').textContent &&
             completedCard.querySelector('.composer-file-diff') && completedCard.querySelector('[data-action="actions"]'),
             'completed activity shares the composer review controls');
+        openStart();
+        send({ type: 'focus-turn', thread_id: runningChat, turn_id: completion.turn_id });
+        const finalReply = [...transcript.querySelectorAll('.assistant-message')].at(-1);
+        check(conversation === runningChat && finalReply.textContent.includes('Final answer') &&
+            Math.abs(finalReply.getBoundingClientRect().top - transcript.getBoundingClientRect().top) < 24,
+            'notification opens the original conversation at the start of the final answer');
         typeCommand(draft.text);
         turnResults.set(id, { error: 'Test failure', submission: { ...draft, text: 'retry test' } });
         showTurnResult();
@@ -530,6 +601,7 @@ async function chat(provider) {
         check(liveRow.isConnected, 'stable diff click target during streaming');
         liveRow.click();
         send({ type: 'reply', item: 'example-link', text: tick + 'example.js' + tick + ' [Extension package](fixture.vsix)' });
+        await waitForLinks();
         turnStream.querySelector('.turn-activity .chat-link').click();
         for (const link of turnStream.querySelectorAll('.assistant-message .chat-link')) link.click();
         const command = { type: 'activity', item: 'sample-task', kind: 'command', label: 'Sample command',
@@ -557,6 +629,12 @@ async function chat(provider) {
         check(!activity.open && !activity.querySelector('details[open]'), 'activity starts closed');
         send({ type: 'turn-waiting', item: command.item, waiting: true });
         check(turnEvents.some(event => event.status === 'needs_approval') && !activity.open && turnStatus.textContent.includes('aprobación'), 'approval without expansion');
+        send({ type: 'turn-waiting', waiting: false });
+        send({ type: 'turn-waiting', kind: 'input', waiting: true });
+        send({ type: 'turn-waiting', kind: 'input', waiting: true });
+        check(turnEvents.filter(event => event.status === 'needs_input').length === 1 &&
+            turnEvents.filter(event => event.status?.startsWith('needs_')).every(event => event.type === 'turn.waiting'),
+            'requests update waiting state without completing the prompt');
         send({ type: 'turn-waiting', waiting: false });
         activity.querySelector('summary').click();
         check(activity.open, 'manual expansion');
@@ -622,6 +700,7 @@ async function chat(provider) {
         }
         verifyIcon();
     } catch (e) { vscode.postMessage({ type: 'qa', error: String(e) + ' ' + e.stack }); }
+    })();
     </script>`;
     try {
         await new Promise((resolve, reject) => {
@@ -635,6 +714,10 @@ async function chat(provider) {
             let catalogRequests = 0;
             const languages = [];
             web.onDidReceiveMessage(message => {
+                if (message.type === 'validate-file-links') {
+                    validateFileLinks(message.targets).then(keys =>
+                        web.postMessage({ type: 'validated-file-links', id: message.id, keys }), reject);
+                }
                 if (message.type === 'save-language') languages.push(message.language);
                 if (message.type === 'tool-catalog') catalogRequests++;
                 if (message.type === 'qa-theme') {
@@ -689,6 +772,8 @@ exports.run = async () => {
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
     assert.equal(require('node:path').relative(root, process.env.AI_CORE_TEST_DIR), '');
     await fs.writeFile(join(root, 'LICENSE'), 'Synthetic license', { flag: 'wx' });
+    await fs.writeFile(join(root, 'example.js'), 'sample', { flag: 'wx' });
+    await fs.writeFile(join(root, 'fixture.vsix'), 'sample', { flag: 'wx' });
     await vscode.workspace.getConfiguration('workbench').update('iconTheme', 'vs-seti', vscode.ConfigurationTarget.Global);
     await require('./questions').checkQuestions();
     await review(root);

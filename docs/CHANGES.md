@@ -1,5 +1,15 @@
 # Changes
 
+## 0.4.0
+
+- The queue editor grows with the message. Cancel keeps the original message, and Ctrl+Enter or Cmd+Enter saves the edit.
+
+- Notifications appear once when a prompt finishes. When VS Code is in the background, select the Windows notification to open the chat at the start of the final answer. Questions and approval requests only update the chat.
+
+- Chat checks local file destinations before linking them and keeps one link per location in each assistant turn.
+
+- Draft URLs appear inline with individual previews and Ctrl+click or Cmd+click navigation. The [README](../README.md) now walks through setup and a sample task.
+
 ## 0.3.0
 
 - Added turn summaries, approval and unread badges, a jump to the latest result and permission checks before queued messages start. [Turn notifications](features/chat.md#turn-notifications) are opt-in.

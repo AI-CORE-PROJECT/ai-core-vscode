@@ -8,6 +8,7 @@ const { extname, isAbsolute, join, relative, resolve, sep } = require('node:path
 const { fileURLToPath } = require('node:url');
 const { randomBytes } = require('node:crypto');
 const { createInteractions } = require('./interaction');
+const { turnNotification, showWindowsToast } = require('./notifications');
 const { CodexChat, permissionModes } = require('./codex-chat');
 const { codexQuotaWindows, readCodexAccount, readCodexUsage, readClaudeAccount, readCopilotAccount, readCopilotUsage } = require('./accounts');
 const { linkPreview } = require('./link-preview');
@@ -100,6 +101,24 @@ function fileLink(target) {
 
 const imageTypes = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.gif': 'gif', '.webp': 'webp' };
 
+async function validateFileLinks(targets) {
+    if (!vscode.workspace.isTrusted || !Array.isArray(targets)) return [];
+    return Promise.all(targets.slice(0, 64).map(async target => {
+        try {
+            const link = fileLink(target);
+            if (!link) return null;
+            const info = await stat(link.file);
+            if (!info.isFile() && !info.isDirectory()) return null;
+            const location = link.location;
+            const line = location?.[1] || location?.[3];
+            const key = identity(await realpath(link.file));
+            return JSON.stringify([key, line, location?.[2] || '1']);
+        } catch {
+            return null;
+        }
+    }));
+}
+
 async function openFileLink(target) {
     const link = fileLink(target);
     if (!link) throw new Error('Invalid file link');
@@ -184,6 +203,36 @@ function activate(context) {
     }
     let locale = readLanguage();
     let languageView;
+    let historyReady = false;
+    let pendingResult;
+    const targets = new Map(context.workspaceState.get('notificationTargets', []));
+    function revealPendingResult() {
+        if (!pendingResult || !historyReady || !languageView) return;
+        void languageView.postMessage({ type: 'focus-turn', ...pendingResult });
+        pendingResult = undefined;
+    }
+    context.subscriptions.push(vscode.window.registerUriHandler({
+        async handleUri(uri) {
+            const token = /^\/result\/([a-f0-9]{32})$/.exec(uri.path)?.[1];
+            const target = targets.get(token);
+            if (!target) return;
+            pendingResult = target;
+            await vscode.commands.executeCommand('ai-core.chat.focus');
+            revealPendingResult();
+        },
+    }));
+    async function notifyWindows(provider, text, thread_id, turn_id) {
+        const token = randomBytes(16).toString('hex');
+        const uri = await vscode.env.asExternalUri(vscode.Uri.from({
+            scheme: vscode.env.uriScheme, authority: context.extension.id, path: '/result/' + token,
+        }));
+        targets.set(token, { thread_id, turn_id });
+        if (targets.size > 64) targets.delete(targets.keys().next().value);
+        if (context.workspaceState.get('chatHistorySnapshot')?.persistent) {
+            void Promise.resolve(context.workspaceState.update('notificationTargets', [...targets])).catch(() => {});
+        }
+        return showWindowsToast(provider, text, uri.toString());
+    }
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
         if (!event.affectsConfiguration('aiCore.interfaceLanguage')) return;
         locale = readLanguage();
@@ -277,11 +326,7 @@ function activate(context) {
                     }
                     if (!disposed) void view.webview.postMessage(event);
                 };
-                const interactions = createInteractions(publish, () => {
-                    if (!view.visible && vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'off') !== 'off') void vscode.window.showInformationMessage(
-                        providers[selected].name + uiText(' necesita tu respuesta.'), uiText('Abrir chat')
-                    ).then(action => { if (action && !disposed) view.show(false); });
-                });
+                const interactions = createInteractions(publish);
                 const fileWatcher = vscode.workspace.createFileSystemWatcher('**/*');
                 function changeKey(directory, path) {
                     const key = resolve(directory, path).replace(/\\/g, '/');
@@ -503,10 +548,12 @@ function activate(context) {
                 }
 
                 const unreadTurns = new Map();
+                let notificationTurn;
                 function refreshTurnBadge() {
                     const pending = [...unreadTurns.values()];
                     const approval = pending.some(item => item.status === 'needs_approval');
                     const label = approval ? uiText('Requiere aprobación') :
+                        pending.some(item => item.status === 'needs_input') ? uiText('Esperando tu respuesta') :
                         pending.some(item => item.status === 'warn') ? uiText('Completado con avisos') : uiText('Turnos pendientes de leer');
                     view.badge = pending.length ? { value: pending.length, tooltip: label } : undefined;
                     const showTitle = vscode.workspace.getConfiguration('aiCore').get('turnStatusInTitle', false);
@@ -519,27 +566,36 @@ function activate(context) {
                 let activePreviews = 0;
                 const messages = view.webview.onDidReceiveMessage(async message => {
                     const chat = chats.get(selected);
-                    if (['turn.started', 'turn.completed', 'turn.acknowledged'].includes(message?.type)) {
+                    if (['turn.started', 'turn.waiting', 'turn.completed', 'turn.acknowledged'].includes(message?.type)) {
                         const { thread_id, turn_id } = message;
                         if (typeof thread_id !== 'string' || typeof turn_id !== 'string') return;
-                        if (message.type === 'turn.completed' && (!message.focused || !view.visible || !vscode.window.state.focused)) {
+                        if (message.type === 'turn.started') notificationTurn = { thread_id, turn_id };
+                        if (message.type === 'turn.completed' || message.type === 'turn.waiting') {
+                            if (notificationTurn?.thread_id !== thread_id || notificationTurn.turn_id !== turn_id) return;
+                            if (message.type === 'turn.completed') notificationTurn = undefined;
+                        }
+                        if ((message.type === 'turn.completed' || message.type === 'turn.waiting') &&
+                            (!message.focused || !view.visible || !vscode.window.state.focused)) {
                             unreadTurns.set(thread_id, { turn_id, status: message.status });
                         } else if (message.type === 'turn.started' || unreadTurns.get(thread_id)?.turn_id === turn_id) {
                             unreadTurns.delete(thread_id);
                         }
                         refreshTurnBadge();
-                        if (message.type === 'turn.completed' && message.status !== 'needs_approval') {
+                        if (message.type === 'turn.completed') {
                             const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'off');
-                            const focused = message.focused && view.visible && vscode.window.state.focused;
-                            if ((mode === 'always' && (!focused || message.duration_ms >= 3000)) ||
-                                (mode === 'background' && !vscode.window.state.focused && message.duration_ms >= 15000)) {
-                                const label = message.status === 'ok' ? uiText('Turno completado') :
-                                    message.outcome === 'Cancelado' ? uiText('Turno cancelado') :
-                                    message.outcome === 'Error' ? uiText('El turno terminó con un error') : uiText('Completado con avisos');
-                                void vscode.window.showInformationMessage(label, uiText('Abrir chat')).then(action => {
+                            const focused = message.chatFocused && view.visible && vscode.window.state.focused;
+                            const notice = turnNotification(mode, message, focused);
+                            if (notice) {
+                                const providerName = providers[selected].name;
+                                if (process.platform === 'win32' && !vscode.window.state.focused) {
+                                    const shown = await notifyWindows(providerName, notice.text, thread_id, turn_id).catch(() => false);
+                                    if (shown || disposed) return;
+                                }
+                                const show = notice.warning ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
+                                void show(providerName + ' · ' + notice.text, notice.action).then(action => {
                                     if (!action || disposed) return;
                                     view.show(false);
-                                    publish({ type: 'focus-turn', thread_id });
+                                    publish({ type: 'focus-turn', thread_id, turn_id });
                                 });
                             }
                         }
@@ -616,7 +672,7 @@ function activate(context) {
                     } else if (message?.type === 'notification-settings') {
                         const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'off');
                         publish({ type: 'notification-settings', mode });
-                    } else if (message?.type === 'save-notification-settings' && ['always', 'background', 'off'].includes(message.mode)) {
+                    } else if (message?.type === 'save-notification-settings' && ['always', 'background', 'important', 'off'].includes(message.mode)) {
                         try {
                             await vscode.workspace.getConfiguration('aiCore').update('turnNotifications', message.mode, vscode.ConfigurationTarget.Global);
                         } catch {
@@ -766,12 +822,16 @@ function activate(context) {
                         } finally {
                             if (reverting) revertingFiles = false;
                         }
+                    } else if (message?.type === 'validate-file-links') {
+                        const keys = await validateFileLinks(message.targets);
+                        publish({ type: 'validated-file-links', id: message.id, keys });
                     } else if (message?.type === 'open-file-link') {
                         if (!vscode.workspace.isTrusted) return;
                         try {
                             await openFileLink(message.target);
                         } catch {
                             if (typeof message.target !== 'string' || message.target.length > 4096) return;
+                            publish({ type: 'file-link-unavailable', target: message.target });
                             const copy = uiText('Copiar ruta');
                             const action = await vscode.window.showWarningMessage(uiText('No se pudo abrir el archivo enlazado.'), copy);
                             if (action === copy) await vscode.env.clipboard.writeText(message.target);
@@ -839,6 +899,8 @@ function activate(context) {
                             publish({ type: 'history-load', entries, restored: [...restored], persistent: snapshot.persistent,
                                 worktreeDraft: incoming && { provider: incoming.provider, text: incoming.text },
                                 recovery: snapshot.persistent ? context.workspaceState.get("chatRecovery") : undefined });
+                            historyReady = true;
+                            revealPendingResult();
                             if (incoming) {
                                 incoming = undefined;
                                 await context.globalState.update(incomingKey, undefined);
@@ -855,7 +917,10 @@ function activate(context) {
                         }
                         const persistent = message.persistent === true;
                         historyWrites = historyWrites.then(async () => {
-                            if (!persistent) await context.workspaceState.update('chatRecovery', undefined);
+                            if (!persistent) {
+                                await context.workspaceState.update('chatRecovery', undefined);
+                                await context.workspaceState.update('notificationTargets', undefined);
+                            }
                             await context.workspaceState.update('chatHistorySnapshot', { persistent, entries: persistent ? data : [],
                                 checkpoints: persistent ? checkpoints.snapshot(data) : [] });
                             if (context.workspaceState.get('chatHistory') !== undefined) {
@@ -987,6 +1052,7 @@ function activate(context) {
                     }
                 });
                 languageView = view.webview;
+                historyReady = false;
                 const visibility = view.onDidChangeVisibility(() => {
                     if (view.visible) publish({ type: 'interface-language', ...locale });
                 });
@@ -1186,12 +1252,14 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                         <input id="save-history" class="settings-switch" type="checkbox" role="switch" aria-describedby="history-setting-help">
                     </div>
                     <div class="preference-permission">
-                        <label for="turn-notifications">Avisos al finalizar un turno</label>
-                        <select id="turn-notifications" disabled>
+                        <label for="turn-notifications">Notificaciones</label>
+                        <select id="turn-notifications" aria-describedby="notification-help" disabled>
                             <option value="always">Activadas</option>
                             <option value="background">Solo en segundo plano</option>
+                            <option value="important">Solo importantes</option>
                             <option value="off">Desactivadas</option>
                         </select>
+                        <p id="notification-help" class="settings-help" aria-live="polite"></p>
                     </div>
                     <button id="keybindings" class="quiet popup-row preference-shortcuts" type="button">${icon("keyboard")}Atajos de teclado</button>
                 </section>
@@ -1395,4 +1463,4 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
 </html>`;
 }
 
-module.exports = { activate, render, openFileLink };
+module.exports = { activate, render, openFileLink, validateFileLinks };

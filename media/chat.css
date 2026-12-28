@@ -625,16 +625,37 @@ main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-wi
 }
 #composer:focus-within { border-color: var(--vscode-focusBorder); }
 #draft-editor { position: relative; }
-#draft-links { max-height: 6lh; overflow: auto; padding: 6px; overflow-wrap: anywhere; }
-#draft-links .chat-link { display: flex; width: fit-content; white-space: normal; }
-#draft-links .chat-link span { min-width: 0; }
-.single-link #draft-links { position: absolute; inset: 0; max-height: none; pointer-events: none; }
-.single-link #draft-links a, .single-link .chat-link-preview { pointer-events: auto; }
-.single-link #draft-links .ui-icon { flex-shrink: 0; }
-.single-link #message { padding-left: calc(6px + 1.35em); color: var(--vscode-textLink-foreground); }
-.single-link #message:not(:focus) { color: transparent; }
-.single-link:has(#message:focus) #draft-links { width: calc(6px + 1.35em); overflow: visible; }
-.single-link:has(#message:focus) .chat-link span { position: absolute; clip-path: inset(100%); width: 1px; }
+#draft-links, #message {
+    font: inherit;
+    line-height: 1.45;
+    padding: 6px;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    tab-size: 4;
+}
+#draft-links {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    user-select: none;
+    color: var(--vscode-input-foreground, var(--text-primary));
+}
+#draft-links::after { content: '\200b'; }
+#draft-links a {
+    color: var(--vscode-textLink-foreground, LinkText);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+#draft-links:not([hidden]) + #message {
+    position: relative;
+    color: transparent;
+    caret-color: var(--vscode-input-foreground, var(--text-primary));
+}
+#draft-links:not([hidden]) + #message::selection {
+    background: var(--vscode-editor-selectionBackground, Highlight);
+    color: var(--vscode-editor-selectionForeground, var(--text-primary));
+}
 #message { anchor-name: --chat-message; }
 #command-menu {
     position: fixed;
@@ -686,7 +707,6 @@ main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-wi
 .command-option[aria-selected="true"] span { color: inherit; }
 textarea { margin: 0; resize: vertical; min-height: 42px; max-height: 28vh; border: 0; background: transparent; }
 #message {
-    padding: 6px;
     field-sizing: content;
     resize: none;
     min-height: 2lh;
@@ -868,7 +888,7 @@ textarea { margin: 0; resize: vertical; min-height: 42px; max-height: 28vh; bord
 }
 .queue-context { grid-column: 1 / -1; margin-top: 3px; }
 .queue-shared { margin-inline-start: auto; padding: 0 4px; }
-.queue-edit-actions { grid-column: 1 / -1; justify-content: flex-end; }
+.queue-edit-actions { grid-column: 1 / -1; justify-content: flex-end; gap: 6px; }
 .queue-chip {
     display: inline-flex;
     align-items: center;
@@ -888,8 +908,23 @@ textarea { margin: 0; resize: vertical; min-height: 42px; max-height: 28vh; bord
 .queue-chip-warning { font-weight: 600; color: var(--vscode-editorWarning-foreground, var(--text-secondary)); }
 .queue-chip span { overflow: hidden; text-overflow: ellipsis; }
 .queue-chip .ui-icon, .queue-edit-actions .ui-icon { flex: none; width: 12px; height: 12px; }
-.queue-item textarea { grid-column: 1 / -1; width: 100%; background: var(--surface-muted); }
-.queue-edit-actions button { padding: 2px 4px; min-height: 22px; white-space: nowrap; }
+.queue-item:has(textarea) { padding: 7px; row-gap: 6px; background: var(--surface-muted); }
+.queue-item textarea {
+    grid-column: 1 / -1;
+    field-sizing: content;
+    min-width: 0;
+    min-height: calc(2lh + 14px);
+    max-height: clamp(4lh, 20vh, 10rem);
+    padding: 6px 8px;
+    line-height: 1.45;
+    resize: none;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    background: var(--vscode-input-background, var(--surface-card));
+    border: 1px solid var(--vscode-input-border, var(--border-subtle));
+}
+.queue-item textarea:focus { outline: none; border-color: var(--vscode-focusBorder); }
+.queue-edit-actions button { margin: 0; padding: 4px 9px; min-height: 26px; white-space: nowrap; }
 .queue-expand[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
 @media (hover: hover) {
     .queue-grip { opacity: 0; }

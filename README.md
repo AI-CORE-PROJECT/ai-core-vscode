@@ -1,17 +1,76 @@
-# AI-CORE for VS Code
+<div align="center">
+  <img src="media/ai-core.png" alt="" width="88">
+  <h1>AI-CORE for VS Code</h1>
+  <p>
+    Chat with your coding agent and review its changes in the editor.
+    <br>
+    <a href="https://github.com/AI-CORE-PROJECT/AI-CORE">AI-CORE</a> &middot;
+    <a href="#quickstart"><strong>Quickstart</strong></a> &middot;
+    <a href="#try-a-workflow">Try a workflow</a> &middot;
+    <a href="#supported-providers">Supported providers</a> &middot;
+    <a href="docs/INDEX.md">Documentation</a>
+  </p>
+</div>
 
-Use Codex, Claude Code and GitHub Copilot CLI from one sidebar in VS Code. Give your agent workspace context, follow its work as it happens, and review file changes in the editor.
-
-[Quickstart](#quickstart) · [Supported providers](#supported-providers) · [Features](#features) · [Documentation](#documentation)
+AI-CORE brings Codex, Claude Code and GitHub Copilot CLI into one VS Code sidebar. Attach an unsaved edit, follow the commands your agent runs and open the resulting changes in a native diff. Each provider uses its own local client and account.
 
 ## Quickstart
 
-1. Open a trusted workspace in desktop VS Code 1.100 or later.
-2. Install a VSIX through **Extensions: Install from VSIX**. To run from source, open this repository and press **F5**. [Installation and development guide](docs/DEVELOPMENT.md).
-3. Open **AI-CORE CHAT** from the Activity Bar. In **Ajustes → Cuenta**, choose a provider, sign in if needed, and select **Guardar cambios**.
-4. Select **Nueva conversación**. Send with **Enter**, add a line with **Shift+Enter**, or use **+** to attach workspace context.
+Use desktop VS Code 1.100 or later. **Already have a VSIX?** Run **Extensions: Install from VSIX** in the Command Palette, select the file and skip to [Start your first chat](#start-your-first-chat).
 
-Try a small task such as asking the agent to read an attached file, explain a change, and run the relevant check. Expand the turn activity to review what the agent did. If it edits files, use **Ver cambios** to inspect the diff.
+### Install from source
+
+You need Git, Node.js 22 or later with npm, and the VS Code `code` command on your PATH. Open a terminal in a folder where you want to download the project. Copy and paste the block for your system.
+
+**Windows · PowerShell**
+
+```powershell
+& {
+    git clone https://github.com/AI-CORE-PROJECT/ai-core-vscode.git
+    if ($LASTEXITCODE -ne 0) { return }
+    Set-Location ai-core-vscode -ErrorAction Stop
+    npx.cmd --yes @vscode/vsce package --out ai-core.vsix
+    if ($LASTEXITCODE -eq 0) { code --install-extension ./ai-core.vsix }
+}
+```
+
+**macOS and Linux · Terminal**
+
+```sh
+git clone https://github.com/AI-CORE-PROJECT/ai-core-vscode.git &&
+cd ai-core-vscode &&
+npx --yes @vscode/vsce package --out ai-core.vsix &&
+code --install-extension ./ai-core.vsix
+```
+
+If VS Code is already open, run **Developer: Reload Window** from the Command Palette. For an existing checkout, see the [local installation guide](docs/DEVELOPMENT.md#install-a-vsix).
+
+### Start your first chat
+
+1. Install and sign in to a [supported provider](#supported-providers).
+2. Open a trusted workspace and select **AI-CORE CHAT** in the Activity Bar.
+3. In the AI-CORE sidebar, open **Settings → Account**, choose your provider and save your selection.
+4. Start a conversation. Use **+** to attach context, **Enter** to send and **Shift+Enter** for a new line.
+
+AI-CORE follows VS Code's display language by default. To choose English, Spanish or Simplified Chinese, open **Settings → Preferences** in the AI-CORE sidebar.
+
+## Try a workflow
+
+Open a file with a small bug. Select the affected code, attach the selection with **+** and send a focused request.
+
+> Fix the empty-input case in this function. Keep the existing behavior for valid input. Run the relevant test and tell me what passed.
+
+Expand the turn to inspect commands and output. Select a modified file to open its diff, or review the full set of changes above the message box. When a checkpoint is available, you can revert or reapply an edit and inspect the result before saving. A Git comparison against HEAD can include earlier work in the same file.
+
+While the agent works, queue a follow-up or answer a permission request. With local history enabled, drafts and pending messages survive a restart. Recovered queues wait for you to resume them.
+
+### Use AI-CORE tools
+
+If you have [AI-CORE](https://github.com/AI-CORE-PROJECT/AI-CORE) installed in `~/.ai-core`, type `/` to find built-in and personal agents and skills. The extension indexes the catalog locally at startup. Choose a suggestion with **Tab** or **Enter**, add your instructions and send when ready. [Command guide](docs/features/chat.md#find-agents-and-skills)
+
+### Share links and files
+
+Paste several URLs alongside your instructions. Each link appears inline in the draft. Hover to preview a link or use **Ctrl+click** (**Cmd+click** on macOS) to open it. Attach files from the Explorer, add open tabs with unsaved edits or paste images when the selected model supports them.
 
 ## Supported providers
 
@@ -21,43 +80,9 @@ Try a small task such as asking the agent to read an attached file, explain a ch
 | Claude Code | Claude Code CLI, with account status reported by `claude auth status` | Models and effort levels from the CLI initialization response, with Sonnet, Opus and Haiku as a fallback, structured questions and native permission modes |
 | GitHub Copilot CLI | ACP-capable Copilot CLI, with account management in its terminal | Account status when available, ACP model selection, session image support, active model effort options and permission requests |
 
-Open **Ajustes → Cuenta → Funciones del chat** for the selected provider. Copilot reads the active session’s reasoning options after a model switch. When the CLI cannot identify the account, use the terminal to check it. Codex supports synchronous and asynchronous questions. Claude Code uses AskUserQuestion. Copilot ACP receives a local stdio MCP tool named ask_user for clarifications. It uses a session-specific channel and never grants execution permissions. CLI policies may restrict MCP tools. All three providers can also end a reply with a question and a list of 2–8 choices. In that case the card sends your answer as a new message. Claude context uses the last main request including cached input and requires the matching model’s window size. Missing measurements stay unknown.
-
 If automatic discovery fails, set the absolute executable path in VS Code user settings using `aiCore.codexExecutable`, `aiCore.claudeExecutable` or `aiCore.copilotExecutable`.
 
-## Features
-
-### Compose and follow a turn
-
-- Chat links, attached files and change lists follow the file icon theme selected in the current VS Code profile. Changing the theme refreshes existing icons automatically. No specific icon pack is required. AI-CORE uses a generic file symbol if the theme is disabled or its icon cannot be loaded.
-- Right-click a file in the Explorer or editor to add it to the prompt. Attach text files, an editor selection or an open tab, including unsaved edits. Paste, drop or pick images when the provider and model support them.
-- Read streamed replies with Markdown, tables, code blocks, file links, image previews and a readable fallback for common formulas. Copy messages, edit in a branch or regenerate from an earlier prompt.
-- Expand turn activity to see commands, captured output, exit codes and durations when reported. Stop a running turn or prepare a retry after an interruption.
-- Answer structured questions and review permission requests above the composer. The chat preserves your draft while you respond.
-
-### Queue and recover work
-
-- Queue follow-ups while the agent works. The **⋯** menu lets you edit, reorder, send next or cancel a message. You can also drag to reorder and briefly undo a cancellation. **Enviar ahora** requests a stop and sends once the active turn closes.
-- Use **⋯ → Buscar en este chat** to find text in a conversation. Press Enter or Shift+Enter to navigate and Esc to close. **Reintentar turno** resubmits an eligible failed request without replacing your draft.
-- Search, pin, rename, archive, duplicate or export eligible conversations as Markdown or JSON. Codex also lists recent native conversations for the workspace.
-- With **Guardar historial local** enabled, reopening the workspace restores drafts, pending attachments, queued messages and locally saved partial replies. Recovered queues start paused. Native continuation depends on the provider and session.
-
-### Review file changes
-
-- See a compact preview of the files changed during the turn. Open an individual file diff or the combined view in the native VS Code editor.
-- Use **Revertir** or **Rehacer** on eligible files or sets with a verified checkpoint. Review and save the resulting editor changes. With local history enabled, saved conversations retain bounded checkpoints for up to seven days.
-- When a checkpoint is unavailable, the Git diff can compare `HEAD` with the working tree for the listed paths. That comparison can include earlier edits.
-
-### Manage agent, context and usage
-
-- AI-CORE follows the VS Code display language by default. Choose **Español**, **English** or **简体中文** under **Ajustes → Preferencias → General → Idioma de la interfaz**. Save changes to apply the language across providers.
-
-- In a conversation’s **⋯** menu, use **Continuar con otro agente** to prepare an editable summary for another provider or **Abrir en un worktree** to continue from Git HEAD in a separate VS Code window. Both actions wait for you to send the draft.
-
-- Switch providers in **Ajustes → Cuenta**. The model menu shows the selected agent and the effort levels available for the model. Filled dots indicate the selected effort. VS Code remembers the last model and effort you select for each provider across workspaces, even with local history disabled. Unavailable options fall back to the provider default. Copilot verifies pending effort settings when activating the model, before sending your message.
-- The context ring beside the model fills when the provider reports a measurement. Open it for **Compactar contexto** or **Nuevo chat con resumen**. The ring stays visible between measurements.
-- Check the provider's account, plan and reported quota. Hover or focus the header badge for a breakdown. A notice above the composer distinguishes quota exhaustion, temporary limits, a full context window and truncated output. When the provider supplies a reset time, the notice shows it in local time.
-- Set default approvals and turn notifications in **Preferencias**. Disabling local history clears AI-CORE's stored history and recovery data. Provider-side retention is managed separately. [Storage reference](docs/DATA_CONTRACTS.md#storage).
+The model menu shows the options reported by the selected client. Hover over the usage indicator to check available quota. To change providers mid-task, choose **Continue with another agent** from the conversation menu, review the generated summary and send it to the next provider.
 
 ## Documentation
 

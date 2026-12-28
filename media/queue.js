@@ -43,7 +43,8 @@ function renderFollowUps() {
     const focused = document.activeElement;
     const hadFocus = panel.contains(focused);
     const editingItem = panel.contains(focused) && focused.tagName === 'TEXTAREA' ? focused.dataset.queueIndex : undefined;
-    const selection = editingItem === undefined ? undefined : [focused.selectionStart, focused.selectionEnd];
+    const selection = editingItem === undefined ? undefined : [focused.selectionStart, focused.selectionEnd, focused.selectionDirection];
+    const editorScroll = editingItem === undefined ? 0 : focused.scrollTop;
     const content = document.createDocumentFragment();
     if (undo) {
         const notice = document.createElement('div');
@@ -180,28 +181,43 @@ function renderFollowUps() {
             editor.dataset.queueIndex = String(index);
             if (editingItem === editor.dataset.queueIndex) restoredEditor = editor;
             editor.setAttribute('aria-label', uiText('Editar instrucci\u00f3n en cola'));
-            editor.addEventListener('input', () => { item.editing.text = editor.value; });
             const finishEditing = () => {
                 delete item.editing;
                 dispatchFollowUp(id);
                 renderHistory();
                 panel.querySelectorAll('li.queue-item')[index]?.querySelector('.queue-more')?.focus();
             };
-            editor.addEventListener('keydown', event => {
-                if (event.key !== 'Escape') return;
-                event.preventDefault();
-                finishEditing();
-            });
-            row.append(editor, actions);
-            addAction(actions, uiText('Guardar'), () => {
-                if (!item.editing.text.trim() && !item.attachments.length && !item.files.length) {
-                    editor.focus();
-                    return;
-                }
+            const cancel = document.createElement('button');
+            cancel.type = 'button';
+            cancel.className = 'quiet';
+            cancel.textContent = uiText('Cancelar');
+            cancel.title = uiText('Salir sin guardar los cambios') + ' · Esc';
+            cancel.addEventListener('click', finishEditing);
+            const save = document.createElement('button');
+            save.type = 'button';
+            save.textContent = uiText('Guardar');
+            save.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter');
+            const updateDraft = () => {
+                item.editing.text = editor.value;
+                save.disabled = !editor.value.trim() && !item.attachments.length && !item.files.length;
+            };
+            updateDraft();
+            editor.addEventListener('input', updateDraft);
+            save.addEventListener('click', () => {
                 item.text = item.editing.text;
                 finishEditing();
             });
-            addAction(actions, uiText('Salir de edici\u00f3n'), finishEditing, uiText('Salir sin guardar los cambios'));
+            editor.addEventListener('keydown', event => {
+                if (event.isComposing || event.repeat) return;
+                const commit = event.key === 'Enter' && (event.ctrlKey || event.metaKey);
+                if (!commit && event.key !== 'Escape') return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (commit) save.click();
+                else finishEditing();
+            });
+            actions.append(cancel, save);
+            row.append(editor, actions);
         } else {
             const text = document.createElement('div');
             text.className = 'queue-message message-body';
@@ -303,7 +319,7 @@ function renderFollowUps() {
                 }
             }
         }
-        if (!locked || item.editing) addQueueIcon(actions, uiText('Cancelar'), () => {
+        if (!locked) addQueueIcon(actions, uiText('Cancelar'), () => {
             const previous = canceledFollowUps.get(id);
             if (previous) clearTimeout(previous.timer);
             queue.items.splice(index, 1);
@@ -332,6 +348,7 @@ function renderFollowUps() {
     if (restoredEditor) {
         restoredEditor.focus({ preventScroll: true });
         restoredEditor.setSelectionRange(...selection);
+        restoredEditor.scrollTop = editorScroll;
     }
 }
 
