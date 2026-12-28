@@ -182,13 +182,29 @@ async function chat(provider) {
         check(projectActions.dataset.tooltip === 'Acciones de la conversación', 'project actions use a short tooltip');
         const dateFrom = get('history-date-from');
         const dateTo = get('history-date-to');
+        const dateFilter = get('history-date-filter');
+        const dateDialog = get('history-date-dialog');
+        const applyDates = () => get('history-date-form').requestSubmit();
+        dateFilter.click();
+        check(dateDialog.matches(':modal') && dateFilter.parentElement.contains(get('history-search')),
+            'search opens the themed date dialog');
         dateFrom.value = dateTo.value = '2024-02-03';
-        dateTo.dispatchEvent(new Event('change'));
-        check(get('history').childElementCount === 1, 'date filter includes activity late on the final day');
+        applyDates();
+        check(!dateDialog.open && dateFilter.dataset.active === 'true' && get('history').childElementCount === 1,
+            'date filter includes activity late on the final day');
+        dateFilter.click();
         dateFrom.value = dateTo.value = '2024-02-04';
-        dateFrom.dispatchEvent(new Event('change'));
+        get('history-date-close').click();
+        dateFilter.click();
+        check(dateFrom.value === '2024-02-03' && dateTo.value === '2024-02-03',
+            'closing the date dialog discards pending edits');
+        dateFrom.value = dateTo.value = '2024-02-04';
+        dateFrom.dispatchEvent(new Event('input', { bubbles: true }));
+        applyDates();
         check(!get('history').childElementCount, 'date filter excludes earlier activity');
+        dateFilter.click();
         get('clear-history-dates').click();
+        applyDates();
         check(get('history').childElementCount === 1, 'clearing date filters restores project results');
         send({ type: 'global-history-list', revision: globalHistoryRevision, entries: [{
             id: 'outside-chat', title: 'Sample conversation', workspace: { uri: 'file:///sample-workspace', name: 'Sample workspace' },
@@ -209,6 +225,9 @@ async function chat(provider) {
             providerName: 'Codex', archived: true, updatedAt: new Date(2024, 1, 3, 12).getTime(),
         }] });
         const archivedGlobalCard = get('archived-global-history').querySelector('.history-open');
+        check(Array.from(archivedGlobalCard.querySelector('.history-meta').children)
+            .map(badge => badge.classList[0]).join(' ') === 'history-pill history-date history-pill history-workspace',
+            'archived global cards use shared badge order before the workspace');
         check(!archive.hidden && !archive.open && !archivedGlobalCard.getClientRects().length &&
             !globalSection.contains(archivedGlobalCard), 'archived global chats are collapsed in their own section');
         archive.querySelector('summary').click();

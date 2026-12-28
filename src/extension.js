@@ -1359,6 +1359,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-web-link" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-9 9m7-1v6H5V7h6"/></symbol>
         <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
         <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></symbol>
+        <symbol id="icon-filter" viewBox="0 0 24 24"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></symbol>
         <symbol id="icon-spinner" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9"/></symbol>
         <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
         <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
@@ -1509,6 +1510,20 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             <img id="image-zoom-preview" alt="">
         </div>
     </dialog>
+    <dialog id="history-date-dialog" class="sidebar-dialog" aria-labelledby="history-date-title">
+        <div class="sidebar-dialog-header">
+            <h1 id="history-date-title">${icon("filter")}<span>Filtrar por fecha</span></h1>
+            <button id="history-date-close" class="quiet" type="button" aria-label="Cerrar" data-tooltip="Cerrar">${icon("close")}</button>
+        </div>
+        <form id="history-date-form" class="sidebar-dialog-body history-date-fields">
+            <label><span>Desde</span><input id="history-date-from" type="date" autofocus></label>
+            <label><span>Hasta</span><input id="history-date-to" type="date"></label>
+        </form>
+        <footer class="sidebar-dialog-footer">
+            <button id="clear-history-dates" class="quiet" type="button">Limpiar fechas</button>
+            <button type="submit" form="history-date-form">Aplicar</button>
+        </footer>
+    </dialog>
     <main>
         <div id="chat" hidden>
             <nav id="recent" aria-label="Historial de conversaciones" hidden>
@@ -1516,15 +1531,8 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     ${icon("search")}
                     <input id="history-search" type="search" placeholder="Buscar conversaciones" aria-label="Buscar conversaciones">
                     <button id="clear-history-search" class="quiet" type="button" aria-label="Limpiar b&#250;squeda" data-tooltip="Limpiar b&#250;squeda (Esc)" hidden>${icon("close")}</button>
+                    <button id="history-date-filter" class="quiet" type="button" aria-label="Filtrar por fecha" data-tooltip="Filtrar por fecha" aria-haspopup="dialog" aria-controls="history-date-dialog">${icon("filter")}</button>
                 </div>
-                <details class="history-date-filter">
-                    <summary class="quiet">${icon("clock")}<span id="history-date-label">Filtrar por fecha</span></summary>
-                    <div class="history-date-fields">
-                        <label><span>Desde</span><input id="history-date-from" type="date"></label>
-                        <label><span>Hasta</span><input id="history-date-to" type="date"></label>
-                        <button id="clear-history-dates" class="quiet" type="button" hidden>Limpiar fechas</button>
-                    </div>
-                </details>
                 <div id="history-scroll">
                     <section class="history-section" aria-labelledby="project-history-title">
                         <div class="history-section-header">

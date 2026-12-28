@@ -2179,15 +2179,37 @@ for (const [id, limit] of [['history', 3], ['global-history', 2]]) {
     });
 }
 
+let historyDates = { from: '', to: '' };
+
 function historyDateRange() {
-    const from = get('history-date-from').value;
-    const to = get('history-date-to').value;
+    const { from, to } = historyDates;
     const lastDay = to ? new Date(to + 'T00:00:00') : undefined;
     if (lastDay) lastDay.setDate(lastDay.getDate() + 1);
     return {
         from: from ? new Date(from + 'T00:00:00').getTime() : undefined,
         until: lastDay?.getTime(),
     };
+}
+
+function appendHistoryDate(meta, updatedAt) {
+    const dateLabel = relativeDate(updatedAt);
+    if (dateLabel) {
+        const date = document.createElement('time');
+        date.className = 'history-date';
+        const timestamp = new Date(updatedAt);
+        date.dateTime = timestamp.toISOString();
+        date.dataset.tooltip = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'long', timeStyle: 'short' }).format(timestamp);
+        date.append(icon('clock'), dateLabel);
+        meta.append(date);
+    }
+}
+
+function appendHistoryBadge(meta, label, kind, iconName) {
+    const badge = document.createElement('span');
+    badge.className = 'history-pill history-pill-' + kind;
+    if (iconName) badge.append(icon(iconName));
+    badge.append(label);
+    meta.append(badge);
 }
 
 function renderHistory() {
@@ -2198,8 +2220,10 @@ function renderHistory() {
     const query = search.value.toLowerCase().trim();
     const { from, until } = historyDateRange();
     const filteringByDate = from !== undefined || until !== undefined;
-    get('clear-history-dates').hidden = !filteringByDate;
-    get('history-date-label').textContent = uiText(filteringByDate ? 'Filtro de fecha activo' : 'Filtrar por fecha');
+    const dateFilter = get('history-date-filter');
+    dateFilter.dataset.active = String(filteringByDate);
+    dateFilter.dataset.tooltip = uiText(filteringByDate ? 'Filtro de fecha activo' : 'Filtrar por fecha');
+    dateFilter.setAttribute('aria-label', dateFilter.dataset.tooltip);
     get('clear-history-search').hidden = !search.value;
     const archived = get('archived-project-history');
     const stop = get('stop-background');
@@ -2231,16 +2255,7 @@ function renderHistory() {
         historyProvider(meta, entry.provider, conversationProviderNames[entry.provider], conversationProviderNames[entry.originProvider]);
         const running = id === turnConversation && busy;
         const queued = followUps.get(id)?.items.length;
-        const dateLabel = relativeDate(entry.updatedAt);
-        if (dateLabel) {
-            const date = document.createElement('time');
-            date.className = 'history-date';
-            const timestamp = new Date(entry.updatedAt);
-            date.dateTime = timestamp.toISOString();
-            date.dataset.tooltip = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'long', timeStyle: 'short' }).format(timestamp);
-            date.append(icon('clock'), dateLabel);
-            meta.append(date);
-        }
+        appendHistoryDate(meta, entry.updatedAt);
         const result = running ? '' : backgroundTurnResults.get(id);
         const failed = !!turnResults.get(id)?.error || /^Error\b/.test(result ?? '');
         const draft = drafts.get(id);
@@ -2254,11 +2269,7 @@ function renderHistory() {
             [(draft?.text || draft?.attachments?.length || draft?.files?.length) && uiText('Borrador'), 'draft', 'edit'],
         ]) {
             if (!label) continue;
-            const badge = document.createElement('span');
-            badge.className = 'history-pill history-pill-' + kind;
-            if (iconName) badge.append(icon(iconName));
-            badge.append(label);
-            meta.append(badge);
+            appendHistoryBadge(meta, label, kind, iconName);
         }
         const preview = document.createElement('span');
         preview.className = 'history-preview';
@@ -2420,15 +2431,14 @@ function renderGlobalHistoryCards(history, entries) {
         const meta = document.createElement('span');
         meta.className = 'history-meta';
         historyProvider(meta, entry.provider, entry.providerName, entry.originProviderName);
-        meta.append([relativeDate(entry.updatedAt), entry.archived && uiText('Archivada')].filter(Boolean).join(' · '));
-        const heading = document.createElement('span');
-        heading.className = 'history-global-heading';
+        appendHistoryDate(meta, entry.updatedAt);
+        if (entry.archived) appendHistoryBadge(meta, uiText('Archivada'), 'archived', 'archive');
         const workspace = document.createElement('span');
         workspace.className = 'history-workspace';
         workspace.textContent = entry.workspace.name;
         workspace.dataset.tooltip = entry.workspace.name;
-        heading.append(workspace, title);
-        button.append(heading);
+        meta.append(workspace);
+        button.append(title, meta);
         if (typeof entry.preview === 'string') {
             const snippet = historySnippet(entry.preview);
             if (snippet) {
@@ -2438,7 +2448,6 @@ function renderGlobalHistoryCards(history, entries) {
                 button.append(preview);
             }
         }
-        button.append(meta);
         button.addEventListener('click', () => vscode.postMessage({
             type: 'global-history-select', workspace: entry.workspace.uri, id: entry.id,
         }));
@@ -2478,16 +2487,30 @@ function clearHistorySearch() {
 get('history-search').addEventListener('input', () => refreshHistoryFilters(150));
 const historyDateFrom = get('history-date-from');
 const historyDateTo = get('history-date-to');
-function refreshHistoryDates() {
+const historyDateDialog = get('history-date-dialog');
+const historyDateFilter = get('history-date-filter');
+function updateHistoryDateBounds() {
     historyDateFrom.max = historyDateTo.value;
     historyDateTo.min = historyDateFrom.value;
-    refreshHistoryFilters();
 }
-historyDateFrom.addEventListener('change', refreshHistoryDates);
-historyDateTo.addEventListener('change', refreshHistoryDates);
+historyDateFilter.addEventListener('click', () => {
+    historyDateFrom.value = historyDates.from;
+    historyDateTo.value = historyDates.to;
+    updateHistoryDateBounds();
+    historyDateDialog.showModal();
+});
+get('history-date-close').addEventListener('click', () => historyDateDialog.close());
+historyDateDialog.addEventListener('close', () => historyDateFilter.focus());
+get('history-date-form').addEventListener('input', updateHistoryDateBounds);
+get('history-date-form').addEventListener('submit', event => {
+    event.preventDefault();
+    historyDates = { from: historyDateFrom.value, to: historyDateTo.value };
+    historyDateDialog.close();
+    refreshHistoryFilters();
+});
 get('clear-history-dates').addEventListener('click', () => {
     historyDateFrom.value = historyDateTo.value = '';
-    refreshHistoryDates();
+    updateHistoryDateBounds();
     historyDateFrom.focus();
 });
 get('global-history-search').addEventListener('click', () => vscode.postMessage({ type: 'global-history-search' }));

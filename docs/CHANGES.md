@@ -1,5 +1,9 @@
 # Changes
 
+## 0.6.4
+
+- Move the date filter into a themed dialog opened from history search, divide history sections with horizontal rules, and align badge order across chat cards.
+
 ## 0.6.3
 
 - Center the archived chats control below global conversations, add a last activity date filter, and keep chat actions in the current project with a compact tooltip.

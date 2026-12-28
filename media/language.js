@@ -138,6 +138,7 @@ const translations = {
     "Desde": ["From", "开始日期"],
     "Hasta": ["To", "结束日期"],
     "Limpiar fechas": ["Clear dates", "清除日期"],
+    "Aplicar": ["Apply", "应用"],
     "Detener": ["Stop", "停止"],
     "Cargando historial…": ["Loading history…", "正在加载历史记录…"],
     "Reintentar carga": ["Retry loading", "重新加载"],
