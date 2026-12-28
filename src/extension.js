@@ -581,22 +581,12 @@ function activate(context) {
                             unreadTurns.delete(thread_id);
                         }
                         refreshTurnBadge();
-                        if (message.type === 'turn.completed') {
-                            const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'off');
+                        if (message.type === 'turn.completed' && process.platform === 'win32') {
+                            const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'always');
                             const focused = message.chatFocused && view.visible && vscode.window.state.focused;
                             const notice = turnNotification(mode, message, focused);
                             if (notice) {
-                                const providerName = providers[selected].name;
-                                if (process.platform === 'win32' && !vscode.window.state.focused) {
-                                    const shown = await notifyWindows(providerName, notice.text, thread_id, turn_id).catch(() => false);
-                                    if (shown || disposed) return;
-                                }
-                                const show = notice.warning ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
-                                void show(providerName + ' · ' + notice.text, notice.action).then(action => {
-                                    if (!action || disposed) return;
-                                    view.show(false);
-                                    publish({ type: 'focus-turn', thread_id, turn_id });
-                                });
+                                void notifyWindows(providers[selected].name, notice.text, thread_id, turn_id).catch(() => {});
                             }
                         }
                         return;
@@ -670,7 +660,7 @@ function activate(context) {
                             void vscode.window.showErrorMessage(uiText('No se pudo guardar el idioma.'));
                         }
                     } else if (message?.type === 'notification-settings') {
-                        const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'off');
+                        const mode = vscode.workspace.getConfiguration('aiCore').get('turnNotifications', 'always');
                         publish({ type: 'notification-settings', mode });
                     } else if (message?.type === 'save-notification-settings' && ['always', 'background', 'important', 'off'].includes(message.mode)) {
                         try {

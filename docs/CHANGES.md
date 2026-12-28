@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.1
+
+- Completion notifications appear only in Windows and are enabled by default. Select a notification to open the final answer in its chat.
+
 ## 0.4.0
 
 - The queue editor grows with the message. Cancel keeps the original message, and Ctrl+Enter or Cmd+Enter saves the edit.

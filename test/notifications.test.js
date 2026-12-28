@@ -17,7 +17,7 @@ test('only final results notify, including short background tasks', () => {
     }
 });
 
-test('native toast keeps text separate from the command and reports failures for fallback', async () => {
+test('native toast keeps text separate from the command and reports delivery failures', async () => {
     const text = 'Synthetic <example> & $value';
     const uri = 'vscode://example.test/result/1234';
     const ok = await showWindowsToast('Example', text, uri, (exe, args, options, done) => {
@@ -30,7 +30,7 @@ test('native toast keeps text separate from the command and reports failures for
     });
     assert.ok(ok);
     assert.equal(await showWindowsToast('Example', text, uri, (exe, args, options, done) => done(new Error())), false);
-    assert.equal(await showWindowsToast('Example', text, uri, (exe, args, options, done) => done({ killed: true })), true);
+    assert.equal(await showWindowsToast('Example', text, uri, (exe, args, options, done) => done({ killed: true })), false);
 });
 
 test('completion shows localized metrics without including conversation contents', () => {
@@ -38,9 +38,8 @@ test('completion shows localized metrics without including conversation contents
     const event = { type: 'turn.completed', status: 'ok', duration_ms: 65000, files_changed: 1, tests_summary: { passed: 3, failed: 0 }, outcome: 'synthetic' };
     const notice = turnNotification('always', event, false);
     assert.equal(notice.text, 'Turno completado · 1 min 5 s · 1 archivo modificado · 3 pruebas superadas');
-    assert.equal(notice.action, 'Ver resultado');
     setLanguage('en');
-    assert.equal(turnNotification('always', event, false).action, 'View result');
+    assert.match(turnNotification('always', event, false).text, /^Turn completed /);
     setLanguage('zh-CN');
-    assert.equal(turnNotification('always', event, false).action, '查看结果');
+    assert.match(turnNotification('always', event, false).text, /^回合已完成 /);
 });

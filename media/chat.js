@@ -319,9 +319,9 @@ for (const [index, tab] of settingsTabs.entries()) {
 
 function refreshSettingsForm() {
     get('notification-help').textContent = notificationsSetting.disabled ? '' : uiText({
-        always: 'Avisa al finalizar cada tarea. Si VS Code está en segundo plano, Windows muestra el aviso.',
-        background: 'Avisa al terminar si estás fuera del chat. Si usas otra aplicación, Windows muestra el aviso.',
-        important: 'Avisa solo si la tarea termina con errores o advertencias.',
+        always: 'Windows avisa al finalizar cada tarea.',
+        background: 'Windows avisa al finalizar una tarea si estás fuera del chat.',
+        important: 'Windows avisa solo si la tarea termina con errores o advertencias.',
         off: 'Solo verás los indicadores de actividad pendiente en AI-CORE.',
     }[notificationsSetting.value]);
     const approvalChanged = [...approvalSettings].some(([id, field]) =>

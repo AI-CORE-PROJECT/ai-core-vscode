@@ -18,7 +18,7 @@ function turnNotification(mode, event, focused) {
     if (Number.isSafeInteger(tests?.passed) && tests.passed > 0 && tests.failed === 0) {
         parts.push(tests.passed + ' ' + uiText(tests.passed === 1 ? 'prueba superada' : 'pruebas superadas'));
     }
-    return { text: parts.join(' · '), warning, action: uiText('Ver resultado') };
+    return { text: parts.join(' · '), warning };
 }
 
 // Keep all notification text outside the script and XML markup.
@@ -45,8 +45,7 @@ function showWindowsToast(provider, text, uri, run = require('node:child_process
         run(executable, ['-NoProfile', '-NonInteractive', '-Command', toastScript], {
             windowsHide: true, timeout: 8000,
             env: { ...process.env, AI_CORE_TOAST_TITLE: 'AI-CORE · ' + provider, AI_CORE_TOAST_BODY: text, AI_CORE_TOAST_URI: uri },
-        // A timeout may happen after Show succeeds. Avoid a second banner in that case.
-        }, error => resolve(!error || !!error.killed));
+        }, error => resolve(!error));
     });
 }
 
