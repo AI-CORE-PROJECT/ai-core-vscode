@@ -1,4 +1,5 @@
 const { providerLimit } = require('./limits');
+const { isChatImage } = require('./chat-history');
 const { spawn } = require('node:child_process');
 const { resolve } = require('node:path');
 const { createInterface } = require('node:readline');
@@ -288,10 +289,15 @@ class CodexChat {
         return turns.flatMap(turn => (turn.items ?? []).flatMap(item => {
             const role = item.type === 'userMessage' ? 'user' : item.type === 'agentMessage' ? 'assistant' : undefined;
             if (!role) return [];
+            const content = role === 'user' ? item.content ?? [] : [];
             const text = role === 'user'
-                ? (item.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n')
-                : item.text;
-            return typeof text === 'string' && text.trim() ? [{ id: item.id, role, text: text.slice(0, 100000) }] : [];
+                ? content.filter(part => part.type === 'text').map(part => part.text).join('\n')
+                : typeof item.text === 'string' ? item.text : '';
+            const images = content.filter(part => part.type === 'image').map(part => part.url).filter(isChatImage);
+            if (!text.trim() && !images.length) return [];
+            const record = { id: item.id, role, text };
+            if (images.length) record.images = images;
+            return [record];
         }));
     }
 

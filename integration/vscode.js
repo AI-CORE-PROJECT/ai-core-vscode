@@ -35,7 +35,7 @@ async function review(root) {
         window: { showTextDocument: vscode.window.showTextDocument,
         showWarningMessage: async (_, options, action) => options.modal && action,
         showInformationMessage() {} } };
-    const run = registerTurnReview(host, context);
+    const run = registerTurnReview(host, context, openFileLink, () => {});
     async function verifyDiff(item, original, modified, historical = false) {
         await run({ files: [item], action: 'file', path: item.originalPath ?? item.path, historical });
         for (let i = 0; i < 40; i++) {
@@ -93,7 +93,9 @@ async function chat(provider) {
         const provider = '${provider}';
         const id = 'thread';
         const draft = { provider, text: 'áéíóú', attachments: [], files: [] };
-        const entry = { provider, title: 'Sample', records: [{ role: 'user', text: 'test', id: 'm' }] };
+        const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQaSkEAAIBASL8gNsMAAAAAElFTkSuQmCC';
+        const entry = { provider, title: 'Sample', updatedAt: new Date(2024, 1, 3, 23, 59).getTime(),
+            records: [{ role: 'user', text: 'test', id: 'm', images: [photo] }] };
         send({ type: 'account-profile', provider, name: provider, status: 'connected', plan: 'plus' });
         send({ type: 'history-load', entries: [[id, entry]], persistent: true,
             recovery: { drafts: [[id, draft]], queues: [[id, { items: [{ ...draft }] }]],
@@ -116,7 +118,7 @@ async function chat(provider) {
         check(get('quota-badge-count').textContent === '42 créditos', 'extra credits in toolbar');
         updateQuotaBadge([{ kind: 'long', usedPercent: 40 }, wallet], true, provider);
         check(!usage.hidden && get('quota-badge-count').hidden &&
-            usage.querySelector('use').getAttribute('href') === '#icon-usage', 'included quota uses plain icon');
+            usage.querySelector('use').getAttribute('href') === '#icon-lucide-circle-gauge', 'included quota uses the Lucide circle gauge');
         renderQuota({ windows: [{ kind: 'short', usedPercent: 39 }] });
         const quotaTrack = get('usage-windows').querySelector('.quota-preview-bar');
         check(quotaTrack.offsetHeight === 5 && quotaTrack.offsetWidth === quotaTrack.parentElement.clientWidth &&
@@ -159,8 +161,103 @@ async function chat(provider) {
             'provider shortcut opens Account');
         get('settings-close').click();
         settingsDialog.style.removeProperty('width');
-        openConversation(id);
+        send({ type: 'history-saved', revision: historyRevision });
+        check(get('history-save-status').textContent === 'Historial activado', 'history status enabled');
+        check(!get('global-history-search').closest('[hidden]'), 'global search available in history');
+        check(!document.body.querySelector('[title]'), 'webview uses custom hints');
+        const hintTarget = get('global-history-search');
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        hintTarget.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        await new Promise(resolve => setTimeout(resolve, 450));
+        const hint = get('control-tooltip');
+        check(hint.matches(':popover-open') && hint.textContent === hintTarget.dataset.tooltip,
+            'themed tooltip displays the translated hint');
+        hintTarget.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+        check(!hint.matches(':popover-open'), 'tooltip closes when leaving the control');
+        const projectSection = get('project-history-title').closest('section');
+        const globalSection = get('global-history-title').closest('section');
+        check(projectSection.contains(get('history')) && projectSection.nextElementSibling === globalSection,
+            'project chat list appears above the global chat list');
+        const projectActions = projectSection.querySelector('.history-actions summary');
+        check(projectActions.dataset.tooltip === 'Acciones de la conversación', 'project actions use a short tooltip');
+        const dateFrom = get('history-date-from');
+        const dateTo = get('history-date-to');
+        const dateFilter = get('history-date-filter');
+        const dateDialog = get('history-date-dialog');
+        const applyDates = () => get('history-date-form').requestSubmit();
+        dateFilter.click();
+        check(dateDialog.matches(':modal') && dateFilter.parentElement.contains(get('history-search')),
+            'search opens the themed date dialog');
+        dateFrom.value = dateTo.value = '2024-02-03';
+        applyDates();
+        check(!dateDialog.open && dateFilter.dataset.active === 'true' && get('history').childElementCount === 1,
+            'date filter includes activity late on the final day');
+        dateFilter.click();
+        dateFrom.value = dateTo.value = '2024-02-04';
+        get('history-date-close').click();
+        dateFilter.click();
+        check(dateFrom.value === '2024-02-03' && dateTo.value === '2024-02-03',
+            'closing the date dialog discards pending edits');
+        dateFrom.value = dateTo.value = '2024-02-04';
+        dateFrom.dispatchEvent(new Event('input', { bubbles: true }));
+        applyDates();
+        check(!get('history').childElementCount, 'date filter excludes earlier activity');
+        dateFilter.click();
+        get('clear-history-dates').click();
+        applyDates();
+        check(get('history').childElementCount === 1, 'clearing date filters restores project results');
+        send({ type: 'global-history-list', revision: globalHistoryRevision, entries: [{
+            id: 'outside-chat', title: 'Sample conversation', workspace: { uri: 'file:///sample-workspace', name: 'Sample workspace' },
+            providerName: 'Codex',
+        }] });
+        const globalChat = globalSection.querySelector('.history-open');
+        check(globalChat.textContent.includes('Sample workspace') && !projectSection.textContent.includes('Sample conversation'),
+            'global chats show their workspace and stay separate from project chats');
+        check(!globalChat.parentElement.querySelector('.history-row-tools'), 'global chats have no actions menu');
+        globalChat.click();
+        send({ type: 'global-history-list', revision: globalHistoryRevision - 1, entries: [] });
+        check(globalChat.isConnected, 'outdated global search results are ignored');
+        const archive = get('archived-history-section');
+        check(globalSection.nextElementSibling === archive && !archive.hidden && !archive.open,
+            'archive control stays visible and collapsed below global chats');
+        send({ type: 'global-history-list', revision: globalHistoryRevision, archivedEntries: [{
+            id: 'outside-archive', title: 'Archived sample', workspace: { uri: 'file:///sample-workspace', name: 'Sample workspace' },
+            providerName: 'Codex', archived: true, updatedAt: new Date(2024, 1, 3, 12).getTime(),
+        }] });
+        const archivedGlobalCard = get('archived-global-history').querySelector('.history-open');
+        check(Array.from(archivedGlobalCard.querySelector('.history-meta').children)
+            .map(badge => badge.classList[0]).join(' ') === 'history-pill history-date history-pill history-workspace',
+            'archived global cards use shared badge order before the workspace');
+        check(!archive.hidden && !archive.open && !archivedGlobalCard.getClientRects().length &&
+            !globalSection.contains(archivedGlobalCard), 'archived global chats are collapsed in their own section');
+        archive.querySelector('summary').click();
+        check(archive.open && archivedGlobalCard.getClientRects().length && archivedGlobalCard.textContent.includes('03/02/2024'),
+            'archive disclosure shows the archived global chat with a day/month/year date');
+        archive.querySelector('summary').click();
+        check(!archive.open && !archivedGlobalCard.getClientRects().length, 'archive disclosure closes');
+        send({ type: 'global-history-list', revision: globalHistoryRevision, entries: [] });
+        check(!archive.hidden && !get('archived-history-empty').hidden, 'archive exposes an empty state');
+        saveHistory();
+        check(get('history-save-status').textContent === 'Guardando historial…', 'history status saving');
+        send({ type: 'history-save-error', revision: historyRevision, error: 'Error de prueba' });
+        check(get('history-save-status').textContent === 'Error al guardar', 'history status reports save failure');
+        send({ type: 'history-saved', revision: historyRevision });
+        check(get('history-save-status').textContent === 'Historial activado', 'history status clears after saving');
+        send({ type: 'global-history-open', id });
         check(input.value === draft.text, 'draft');
+        for (let reopen = 0; reopen < 2; reopen++) {
+            const photoButton = transcript.querySelector('.user-message .image-zoom-trigger');
+            check(photoButton?.querySelector('img')?.src === photo, 'restored photo in the transcript');
+            photoButton.click();
+            check(get('image-zoom').open && get('image-zoom-preview').src === photo, 'click opens restored photo');
+            await get('image-zoom-preview').decode();
+            get('image-zoom-close').click();
+            check(!get('image-zoom').open, 'photo dialog closes');
+            openConversation(undefined);
+            openConversation(id);
+            check(input.value === draft.text && transcript.textContent.includes('Partial'),
+                'switching keeps the draft and recovered reply');
+        }
         get('find-chat').click();
         get('chat-find-input').value = 'synthetic-no-match';
         get('chat-find-input').dispatchEvent(new Event('input'));
@@ -199,6 +296,38 @@ async function chat(provider) {
         send({ type: 'account-profile', provider, name: provider, status: 'connected' });
         openConversation(id);
         check(input.value === draft.text, 'original draft preserved');
+        const switchId = 'fixture-provider-switch';
+        conversations.set(switchId, {
+            title: 'Synthetic provider switch', provider, resumeId: 'old-session', updatedAt: Date.now() - 60 * 60 * 1000,
+            records: [{ role: 'assistant', text: 'Synthetic reply' }],
+        });
+        drafts.set(switchId, { provider, text: 'Synthetic draft', attachments: [], files: [] });
+        openStart();
+        const providerCard = [...get('history').children].find(row => row.textContent.includes('Synthetic provider switch'));
+        check(providerCard.querySelector('.history-meta').textContent.includes(conversationProviderNames[provider]),
+            'project card identifies its provider');
+        check(providerCard.querySelector('.history-date').textContent === 'hace 1 hora',
+            'recent project chat shows relative time');
+        toggleConversationFlag(switchId, 'archived');
+        const archivedProject = get('archived-project-history');
+        check(!archive.hidden && archivedProject.textContent.includes('Synthetic provider switch') &&
+            !get('history').textContent.includes('Synthetic provider switch'), 'archiving moves the project chat out of the main list');
+        toggleConversationFlag(switchId, 'archived');
+        check(!get('archived-history-empty').hidden && get('history').textContent.includes('Synthetic provider switch'),
+            'unarchiving returns the project chat and exposes the archive empty state');
+        send({ type: 'agent-chosen', provider: destination, source: switchId, switchProvider: true });
+        send({ type: 'account-profile', provider: destination, name: destination, status: 'connected' });
+        const switched = conversations.get(switchId);
+        check(conversation === switchId && switched.provider === destination && switched.originProvider === provider &&
+            switched.resumeId === undefined && switched.records[0].provider === provider && input.value === 'Synthetic draft',
+            'switch provider keeps the conversation, reply attribution and draft and clears the old session');
+        openStart();
+        check(get('history').textContent.includes('Creado con ' + conversationProviderNames[provider]),
+            'switched chat displays its original provider');
+        conversations.delete(switchId);
+        drafts.delete(switchId);
+        send({ type: 'account-profile', provider, name: provider, status: 'connected' });
+        openConversation(id);
         input.focus();
         const typeCommand = text => {
             input.value = text;
@@ -589,7 +718,13 @@ async function chat(provider) {
         typeCommand(draft.text);
         turnResults.set(id, { error: 'Test failure', submission: { ...draft, text: 'retry test' } });
         showTurnResult();
-        get('retry').click();
+        const retryButton = get('retry');
+        const retryIcon = retryButton.querySelector('.ui-icon').getBoundingClientRect();
+        const retryLabel = retryButton.querySelector('span:last-child').getBoundingClientRect();
+        check(!retryButton.hidden && retryIcon.right < retryLabel.left &&
+            Math.abs((retryIcon.top + retryIcon.bottom) - (retryLabel.top + retryLabel.bottom)) < 2,
+            'retry button aligns the icon and label on the same row');
+        retryButton.click();
         check(submitting && turnConversation === id && previousSubmission.text === 'retry test' &&
             input.value === draft.text, 'retry sends directly and preserves draft');
         send({ type: 'sent', text: 'retry test', images: [] });
@@ -600,8 +735,18 @@ async function chat(provider) {
         send(modified);
         check(liveRow.isConnected, 'stable diff click target during streaming');
         liveRow.click();
-        send({ type: 'reply', item: 'example-link', text: tick + 'example.js' + tick + ' [Extension package](fixture.vsix)' });
+        const richText = '## Example\\n\\n- ' + tick + 'example.js' + tick + ' [Extension package](fixture.vsix)';
+        send({ type: 'delta', item: 'example-link', text: richText });
+        await new Promise(resolve => requestAnimationFrame(resolve));
         await waitForLinks();
+        const richBody = replies.get('example-link').body;
+        const heading = richBody.querySelector('h2');
+        const fileLink = richBody.querySelector('.chat-link');
+        send({ type: 'delta', item: 'example-link', text: '\\n- **New item**' });
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        check(heading && fileLink && richBody.querySelector('h2') === heading && richBody.querySelector('.chat-link') === fileLink &&
+            richBody.querySelector('li strong')?.textContent === 'New item',
+            'streaming preserves existing rich text and validated links while adding list items');
         turnStream.querySelector('.turn-activity .chat-link').click();
         for (const link of turnStream.querySelectorAll('.assistant-message .chat-link')) link.click();
         const command = { type: 'activity', item: 'sample-task', kind: 'command', label: 'Sample command',
@@ -679,6 +824,11 @@ async function chat(provider) {
         check(!transcript.querySelector('.turn-activity[open]'), 'failed completion stays closed');
         renderTranscript();
         check(!transcript.querySelector('.turn-activity[open]'), 'history stays closed');
+        const completedGroup = transcript.querySelector('.activity-completed:has(.activity-batch)');
+        check(completedGroup, 'completed activity available in history');
+        completedGroup.querySelector('summary').click();
+        check(completedGroup.open && completedGroup.querySelector('.activity-batch[open]') &&
+            !completedGroup.querySelector('.activity-batch:not([open])'), 'one click reveals completed steps');
         const probe = fileIcon('sample.js');
         document.body.append(probe);
         const deadline = performance.now() + 4000;
@@ -713,7 +863,10 @@ async function chat(provider) {
             let retrySent = false;
             let catalogRequests = 0;
             const languages = [];
+            let openedGlobalChat = false;
             web.onDidReceiveMessage(message => {
+                if (message.type === 'global-history-select' && message.id === 'outside-chat' &&
+                    message.workspace === 'file:///sample-workspace') openedGlobalChat = true;
                 if (message.type === 'validate-file-links') {
                     validateFileLinks(message.targets).then(keys =>
                         web.postMessage({ type: 'validated-file-links', id: message.id, keys }), reject);
@@ -745,6 +898,7 @@ async function chat(provider) {
                     preferences[2].model !== 'other' || preferences[2].effort !== '')) {
                     reject(new Error('Unexpected provider preference writes'));
                 } else if (message.ok && catalogRequests !== 1) reject(new Error('Expected one catalog request per Webview'));
+                else if (message.ok && !openedGlobalChat) reject(new Error('Global history selection did not reach the extension host'));
                 else if (message.ok && !retrySent) reject(new Error('Retry did not reach the extension host'));
                 else if (message.ok && !historicalDiff) reject(new Error('Missing historical file diff'));
                 else if (message.ok && liveClicks !== 1) reject(new Error('Unexpected live diff clicks'));

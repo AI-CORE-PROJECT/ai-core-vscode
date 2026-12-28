@@ -1,5 +1,30 @@
 // Spanish source strings, English and Simplified Chinese translations.
 const translations = {
+    "Cambiar de proveedor": ["Switch provider", "切换服务提供商"],
+    "Creado con ": ["Created with ", "创建时使用 "],
+    "Configura la cuenta del proveedor elegido antes de cambiar.": ["Set up the selected provider account before switching.", "切换前请先配置所选服务提供商的账户。"],
+    "Conversaciones relacionadas con el proyecto": ["Project conversations", "项目相关对话"],
+    "Conversaciones globales": ["Global conversations", "全局对话"],
+    "Ver todos los chats": ["View all chats", "查看所有聊天"],
+    "Ver menos chats": ["View fewer chats", "收起聊天"],
+    "Cargando historial global…": ["Loading global history…", "正在加载全局聊天记录…"],
+    "No se pudo cargar el historial global.": ["Could not load global history.", "无法加载全局聊天记录。"],
+    "No hay chats guardados en otros espacios de trabajo.": ["No saved chats in other workspaces.", "其他工作区没有已保存的聊天。"],
+    "Buscar en el historial global": ["Search global chat history", "搜索全局聊天记录"],
+    "Busca por título, mensaje, espacio de trabajo o proveedor": ["Search by title, message, workspace or provider", "按标题、消息、工作区或提供商搜索"],
+    "Buscar en todos los espacios": ["Search all workspaces", "搜索所有工作区"],
+    "Todavía no hay conversaciones guardadas para buscar.": ["There are no saved conversations to search yet.", "暂无可搜索的已保存对话。"],
+    "No se pudo leer el historial global.": ["Could not read global chat history.", "无法读取全局聊天记录。"],
+    "No se pudo actualizar el índice de este espacio de trabajo.": ["Could not update this workspace's search index.", "无法更新此工作区的搜索索引。"],
+    "No se pudo abrir la conversación guardada.": ["Could not open the saved conversation.", "无法打开已保存的对话。"],
+    "La conversación guardada ya no está disponible.": ["The saved conversation is no longer available.", "已保存的对话不再可用。"],
+    "Espera a que termine el turno actual para abrir otra conversación.": ["Wait for the current turn to finish before opening another conversation.", "请等待当前轮次结束后再打开其他对话。"],
+    "Historial activado": ["History enabled", "聊天记录已启用"],
+    "Historial desactivado": ["History disabled", "聊天记录已停用"],
+    "Guardando historial…": ["Saving history…", "正在保存聊天记录…"],
+    "Error al guardar": ["Save failed", "保存失败"],
+    "Error al cargar el historial": ["Could not load history", "无法加载聊天记录"],
+    "Error en el historial global": ["Global history error", "全局聊天记录错误"],
     "0 resultados": ["0 results", "0 个结果"],
     "Usar el idioma de VS Code": ["Use VS Code language", "使用 VS Code 的语言"],
     "conversación": ["conversation", "个对话"],
@@ -106,7 +131,14 @@ const translations = {
     "Guardar cambios": ["Save changes", "保存更改"],
     "Cancelar": ["Cancel", "取消"],
     "Vista ampliada": ["Enlarged view", "放大视图"],
-    "Mostrar archivadas": ["Show archived", "显示已归档的对话"],
+    "Conversaciones archivadas": ["Archived conversations", "已归档的对话"],
+    "No hay conversaciones archivadas con estos filtros.": ["No archived conversations match these filters.", "没有符合筛选条件的已归档对话。"],
+    "Filtrar por fecha": ["Filter by date", "按日期筛选"],
+    "Filtro de fecha activo": ["Date filter active", "日期筛选已启用"],
+    "Desde": ["From", "开始日期"],
+    "Hasta": ["To", "结束日期"],
+    "Limpiar fechas": ["Clear dates", "清除日期"],
+    "Aplicar": ["Apply", "应用"],
     "Detener": ["Stop", "停止"],
     "Cargando historial…": ["Loading history…", "正在加载历史记录…"],
     "Reintentar carga": ["Retry loading", "重新加载"],
@@ -253,6 +285,8 @@ const translations = {
     "Facturación de API": ["API billing", "API 账单"],
     "· Abrir en el navegador": ["· Open in browser", "· 在浏览器中打开"],
     "Puedes gestionar esta cuenta. Espera al cierre del turno para cambiar el proveedor del chat.": ["You can manage this account. Wait for the turn to finish before switching providers.", "可管理此账户。请等待本回合结束后再切换提供商。"],
+    "Cargar imagen externa": ["Load external image", "加载外部图像"],
+    "Cargando vista previa…": ["Loading preview…", "正在加载预览…"],
     "Vista previa de imagen": ["Image preview", "图片预览"],
     "Ampliar imagen": ["Enlarge image", "放大图片"],
     "Ampliar imagen:": ["Enlarge image:", "放大图片："],
@@ -637,7 +671,7 @@ if (typeof module !== 'undefined') {
             templateLabels.push(() => { node.data = uiText(source); });
         }
     }
-    for (const attribute of ['title', 'aria-label', 'placeholder', 'alt']) {
+    for (const attribute of ['data-tooltip', 'aria-label', 'placeholder', 'alt']) {
         for (const element of document.body.querySelectorAll('[' + attribute + ']')) {
             const source = element.getAttribute(attribute);
             if (Object.hasOwn(translations, source.trim())) {

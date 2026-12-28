@@ -14,6 +14,7 @@ The launch configuration passes the current repository as the extension developm
 Run from the repository root with Node.js available.
 
 ```text
+npm ci
 npm run check
 npm test
 ```

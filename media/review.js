@@ -116,7 +116,7 @@ function setReviewLineCounts(container, counts) {
         const part = document.createElement('span');
         part.className = style;
         part.textContent = sign + count;
-        part.title = count + ' ' + label;
+        part.dataset.tooltip = count + ' ' + label;
         container.append(part);
     }
 }
@@ -137,7 +137,7 @@ function reviewFileRow(file, live, restored, canUndo, source) {
     state.className = 'composer-file-state';
     state.dataset.operation = file.operation || 'unknown';
     state.textContent = badge;
-    state.title = flags;
+    state.dataset.tooltip = flags;
     const accessible = document.createElement('span');
     accessible.className = 'visually-hidden';
     accessible.textContent = flags;
@@ -177,8 +177,8 @@ function reviewFileRow(file, live, restored, canUndo, source) {
         trigger.type = 'button';
         trigger.className = 'quiet';
         trigger.dataset.action = 'actions';
-        trigger.title = uiText('Acciones de ') + file.path;
-        trigger.setAttribute('aria-label', trigger.title);
+        trigger.dataset.tooltip = uiText('Acciones de ') + file.path;
+        trigger.setAttribute('aria-label', trigger.dataset.tooltip);
         trigger.setAttribute('aria-expanded', 'false');
         trigger.append(icon('ellipsis'));
         const menu = document.createElement('div');
@@ -260,7 +260,7 @@ function renderFileReview(card, source) {
 
     const diff = field('diff');
     field('diff-label').textContent = live ? uiText('Ver diff parcial') : uiText('Ver cambios');
-    diff.title = live ? uiText('Abrir los cambios detectados hasta ahora. El turno sigue en curso.') :
+    diff.dataset.tooltip = live ? uiText('Abrir los cambios detectados hasta ahora. El turno sigue en curso.') :
         fullyRestored ? uiText('Abrir la captura del turno') : uiText('Abrir los cambios en el editor');
     const revert = field('revert');
     revert.disabled = unavailable || hasConflict || (!!restored?.size && !fullyRestored) || !files.every(canRevertReviewFile);
@@ -276,10 +276,10 @@ function renderFileReview(card, source) {
         revert.disabled ? uiText('AI-CORE no puede deshacer estos cambios con seguridad. Rev\u00edsalos en el diff.') : '';
     const revertControl = field('revert-control');
     revertControl.tabIndex = revert.disabled ? 0 : -1;
-    revertControl.title = reason;
+    revertControl.dataset.tooltip = reason;
     if (revert.disabled) revertControl.setAttribute('aria-label', uiText('Revertir no disponible. ') + reason);
     else revertControl.removeAttribute('aria-label');
-    revert.title = reason || uiText('Restaurar el texto del conjunto de archivos de este turno, previa confirmaci\u00f3n');
+    revert.dataset.tooltip = reason || uiText('Restaurar el texto del conjunto de archivos de este turno, previa confirmaci\u00f3n');
     const message = field('feedback');
     message.textContent = feedback?.text || status;
     message.classList.toggle('composer-file-error', !!feedback?.error);
@@ -333,7 +333,7 @@ function reviewFileButton(file, action, label, iconName, source, beforeAction) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'quiet';
-    button.title = label;
+    button.dataset.tooltip = label;
     button.dataset.action = action;
     button.setAttribute('aria-label', label);
     button.append(action === 'file' ? fileIcon(file.renamedTo || file.displayPath || file.path) : icon(iconName));

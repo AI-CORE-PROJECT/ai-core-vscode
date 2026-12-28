@@ -103,7 +103,7 @@ function initCommands() {
                     description.textContent = tool.description;
                     node.append(description);
                 }
-                node.title = kind + ' · @' + tool.name + '\n' + tool.description;
+                node.dataset.tooltip = kind + ' · @' + tool.name + '\n' + tool.description;
                 node.addEventListener('click', () => choose(index));
                 options.push({ node, tool });
                 group.append(node);

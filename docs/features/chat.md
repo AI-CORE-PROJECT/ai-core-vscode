@@ -27,11 +27,11 @@ In the AI-CORE sidebar, open **Ajustes** from the gear or the provider name in t
 
 You can sign in or sign out of the selected account before saving the provider selection. Session actions open the provider CLI in a terminal. For Copilot, **Cerrar sesión** opens the CLI so you can run `/logout`. Closing the terminal refreshes that provider's account.
 
-| Provider | Account and runtime | Model and permission controls |
-| --- | --- | --- |
-| Codex | Reads the App Server account. Can use the binary bundled with the Codex extension. | Models and effort reported by App Server. Manual approval, automatic review or full access. |
-| Claude Code | Requires its CLI. Reads the account from `claude auth status`. | Sonnet, Opus and Haiku aliases, supported effort levels and native CLI permission modes. |
-| GitHub Copilot CLI | Requires an ACP-capable CLI. Use **Ver o cambiar cuenta en Copilot CLI** for native account management. | Models when advertised by the ACP session. Permission defaults come from Copilot CLI. |
+| Provider           | Account and runtime                                                                                     | Model and permission controls                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Codex              | Reads the App Server account. Can use the binary bundled with the Codex extension.                      | Models and effort reported by App Server. Manual approval, automatic review or full access. |
+| Claude Code        | Requires its CLI. Reads the account from `claude auth status`.                                          | Sonnet, Opus and Haiku aliases, supported effort levels and native CLI permission modes.    |
+| GitHub Copilot CLI | Requires an ACP-capable CLI. Use **Ver o cambiar cuenta en Copilot CLI** for native account management. | Models when advertised by the ACP session. Permission defaults come from Copilot CLI.       |
 
 If executable discovery fails, set `aiCore.codexExecutable`, `aiCore.claudeExecutable` or `aiCore.copilotExecutable` to an absolute path in VS Code user settings.
 
@@ -39,11 +39,11 @@ If executable discovery fails, set `aiCore.codexExecutable`, `aiCore.claudeExecu
 
 The selected provider's **Cuenta** card has browser shortcuts for account settings, plans and additional usage. The provider handles plan changes and payments on its website.
 
-| Provider | Subscription | Additional usage |
-| --- | --- | --- |
-| Codex | ChatGPT plans | ChatGPT **Settings → Usage** for eligible credit purchases. [OpenAI credit and usage guide](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business) |
-| Claude Code | Claude **Settings → Billing** | Claude **Settings → Usage** for subscription usage credits. [Claude usage credits guide](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans) |
-| GitHub Copilot | GitHub **Billing and licensing** | GitHub billing budgets for additional metered AI usage. [GitHub budget guide](https://docs.github.com/en/billing/how-tos/set-up-budgets) |
+| Provider       | Subscription                     | Additional usage                                                                                                                                                                      |
+| -------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex          | ChatGPT plans                    | ChatGPT **Settings → Usage** for eligible credit purchases. [OpenAI credit and usage guide](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business) |
+| Claude Code    | Claude **Settings → Billing**    | Claude **Settings → Usage** for subscription usage credits. [Claude usage credits guide](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)  |
+| GitHub Copilot | GitHub **Billing and licensing** | GitHub billing budgets for additional metered AI usage. [GitHub budget guide](https://docs.github.com/en/billing/how-tos/set-up-budgets)                                              |
 
 When Codex or Claude Code reports API authentication, the credit shortcut opens its separate API billing portal. Managed plans may require a billing administrator.
 
@@ -86,6 +86,8 @@ La salida de Codex es un flujo de eventos del agente. En un mismo turno, Codex p
 
 - Las respuestas y los planes usan Markdown con encabezados, listas, énfasis y tablas.
 - Las rutas y líneas pueden aparecer como enlaces al espacio de trabajo. En CLI pueden verse marcas de cita sin interpretar, como `:codex-file-citation{...}`.
+- El hilo muestra listas y citas anidadas, casillas de tareas, tablas con alineación por columna, fórmulas LaTeX y secciones plegables con `details` y `summary`. Los diagramas Mermaid compatibles ofrecen una vista ampliable y acceso al código fuente.
+- Para previsualizar una imagen HTTPS, selecciona **Cargar imagen externa**. La vista previa requiere un espacio de trabajo de confianza y admite PNG, JPEG, GIF y WebP de menos de 2 MiB.
 - AI-CORE permite exportar una conversación a Markdown o JSON. Codex CLI puede conservar varios turnos en registros JSONL bajo `~/.codex/sessions/`.
 
 ### Código y cambios en archivos
@@ -105,16 +107,21 @@ La salida de Codex es un flujo de eventos del agente. En un mismo turno, Codex p
 
 ## Manage conversations
 
-The sidebar opens on the selected provider's history. The transcript scrolls independently of the composer. Pinned conversations appear first. The list shows recent activity and a message preview, with indicators for drafts, archived conversations and turns in progress. Search by title or message text, or enable **Mostrar archivadas**. Use **Nueva conversación** to start a clean thread. Your first sent message adds the thread to history and supplies its initial title.
+The sidebar opens on the project and global conversation lists. The transcript scrolls independently of the composer. Pinned conversations appear first. The list shows recent activity and a message preview, with indicators for drafts, archived conversations and turns in progress. Search by title or message text. Expand **Conversaciones archivadas** below the global list to see archived chats. Use **Nueva conversación** to start a clean thread. Your first sent message adds the thread to history and supplies its initial title.
 
 Use the back button or **Alt+Left** to return to the list. The history keeps its filters and scroll position. A response keeps running in its original thread, where you can reopen it to see progress. The history card for the active turn shows **Detener**. If filters hide that card, the action is available below the search filters. The sidebar accepts one generation at a time.
 
-Transcript positions last for the sidebar session. Local history also saves drafts and pending messages, including attachments. After a restart, review the paused queue before selecting **Reanudar cola**. An unsent draft from a new thread appears under **Borradores sin enviar**. Use a conversation's menu to rename, pin, archive, duplicate, export to Markdown or JSON, or delete it after confirmation. The local history card menu offers rename, pin, archive, duplicate and delete. Each card shows a two-line plain-text preview, a relative date with the exact timestamp on hover, and any queue or activity state. The list shows its result count. Use **Esc** or the clear button to reset the search.
+Select a photo in a message to open it at a larger size. Local history saves photos sent in AI-CORE along with the transcript, drafts and pending messages. Transcript positions last for the sidebar session. After a restart, review the paused queue before selecting **Reanudar cola**. An unsent draft from a new thread appears under **Borradores sin enviar**. Use a conversation's menu to rename, pin, archive, duplicate, export to Markdown or JSON, or delete it after confirmation. The history card menu offers provider switching, rename, pin, archive, duplicate, worktree creation, Markdown and JSON export, and deletion with confirmation.  Each card shows a two-line plain-text preview, a relative date with the exact timestamp on hover, and any queue or activity state. The list shows its result count. Use **Esc** or the clear button to reset the search.
 
 AI-CORE loads saved conversations for the selected provider when the sidebar opens. **Guardar historial local** is enabled by default for a workspace without a saved preference. Change it in **Ajustes** and select **Guardar cambios**.
 
+The history view lists the current workspace's conversations across providers under **Conversaciones relacionadas con el proyecto**. **Conversaciones globales** lists up to 100 matching saved conversations from other workspaces, newest first, with their workspace, provider, last activity date and a message preview when available. The project section initially shows three cards and keeps any active turn visible. The global section initially shows two cards. Select **Ver todos los chats** within either section to expand it. Search and **Filtrar por fecha** filter all three sections. Open **Filtrar por fecha** at the right end of the search field. Set either or both dates and select **Aplicar** to filter by last activity, including the full final day. The centered **Conversaciones archivadas** control expands or collapses the archived project and global chats. Chat card actions are available in the current project. Global search also matches workspace and provider. Selecting a global chat opens it in its original workspace.
+
+Use **Buscar en todos los espacios** to open the VS Code picker, which includes the current workspace and archived chats. Open an existing workspace once after updating AI-CORE to add its saved conversations to the index. The header shows the current history setting, pending saves and errors.
+
 Codex also lists up to 50 recent native conversations per local workspace folder. Select one to load up to its latest 30 turns. The first follow-up resumes that Codex session. Native session metadata and retention stay with Codex. Claude Code and GitHub Copilot display AI-CORE's local history. See the [rules and limits](../BUSINESS_RULES.md) and [storage reference](../DATA_CONTRACTS.md).
 
+Expand **Completado** to see the commands and other steps for that turn. Select a step to inspect its captured output. Local history keeps up to 4,096 characters per step and labels truncated output. Older chats can show steps without output.
 
 ## Account quota
 
@@ -137,7 +144,6 @@ Codex supplies rolling limits and may report a credit balance. Claude Code repor
 the rolling windows observed in the chat. Copilot CLI shows its account allowance
 under long-term quota. Slots without a known reading display **Sin datos**.
 
-
 ## Default approvals
 
 Choose the default approval mode for your provider in **Ajustes → Preferencias** and
@@ -145,7 +151,6 @@ select **Guardar cambios**. The preference is stored in VS Code and applies to
 chats that have no explicit selection. A selection made from the chat composer
 takes precedence for that chat during the sidebar session. Copilot can use its native CLI settings, assisted approval or allow-all.
 Changing the Copilot default restarts the ACP connection before the next turn.
-
 
 ## Turn activity
 
@@ -201,6 +206,8 @@ Captures use local UTF-8 files of at most 512 KiB, up to 1,500 candidates and a 
 
 ## Continue a conversation
 
+Choose **Cambiar de proveedor** from a saved conversation's menu or from **?** in an open conversation. Choose a provider with a configured account. The same chat keeps its messages and draft and shows the new provider alongside its original provider. The next message starts a session with the selected provider using the chat's text context. Finish the active turn and clear the chat's queue before switching.
+
 After a turn finishes, open **⋯** in the conversation heading. These actions work with Codex, Claude Code and GitHub Copilot.
 
 - **Continuar con otro agente** lets you select a different provider. Review the new draft before sending it. AI-CORE extracts the objective, recent messages, changed paths, recognizable checks and possible remaining work locally. The summary can miss details. Attach files again if needed. The original conversation keeps its draft.
@@ -226,7 +233,6 @@ AI-CORE attempts native continuation on the next explicit send for listed Codex 
 
 ## Queue
 
-
 Queued messages are formatted before they appear. Each preview uses compact chips for
 available context. Previews show up to two lines and can be expanded on demand.
 Drag the grip or use **Subir**, **Bajar** or **Alt** with an arrow key to reorder.
@@ -235,7 +241,6 @@ the selected message to the front and requests that the active turn stop, if
 needed. The next request waits for the current turn to close. Unsafe or
 unconfirmed interruptions keep the queue paused. Inline edits stay in place,
 and **Enter** inserts a new line. Use **Guardar** or **Ctrl+Enter** (**Cmd+Enter** on macOS) to save. **Cancelar** or **Esc** discards the edit and keeps the original message. Outside the editor, **Cancelar** in the message menu removes it from the queue and offers **Deshacer** for six seconds.
-
 
 The file review also includes filesystem changes observed in the open workspace
 while a turn runs. These may include concurrent edits when the provider supplies no

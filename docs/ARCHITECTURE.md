@@ -8,6 +8,7 @@
 | Codex threads, turns, approvals, cancellation and App Server events | [src/codex-chat.js](../src/codex-chat.js) |
 | Claude CLI sessions and Copilot ACP sessions, including streaming and provider permission requests | [src/provider-chat.js](../src/provider-chat.js) |
 | Composer, conversation state, local-history projection and safe rendering | [media/chat.js](../media/chat.js) |
+| Cross-workspace search index and conversation handoff | [src/global-history.js](../src/global-history.js) |
 | Draft and queue recovery, context, Markdown and file review | [session](../media/session.js), [queue](../media/queue.js), [context](../media/context.js), [markdown](../media/markdown.js), [review](../media/review.js) |
 | Turn captures and native editor operations | [checkpoints](../src/checkpoints.js), [turn review](../src/turn-review.js) |
 | Local Git worktree creation for conversation drafts | [worktree](../src/worktree.js) |

@@ -1,6 +1,48 @@
 # Changes
 
-## Unreleased
+## 0.6.4
+
+- Move the date filter into a themed dialog opened from history search, divide history sections with horizontal rules, and align badge order across chat cards.
+
+## 0.6.3
+
+- Center the archived chats control below global conversations, add a last activity date filter, and keep chat actions in the current project with a compact tooltip.
+
+## 0.6.2
+
+- Use the Lucide `circle-gauge` icon for quota in the top bar and show chat dates as `dd/mm/yyyy` after 24 hours.
+
+- Separate history sections with spacing and keep borders on individual chat cards.
+
+## 0.6.1
+
+- Align the icon and label in **Reintentar turno** and give the button spacing above the composer.
+
+## 0.6.0
+
+- Show control hints and running commands in themed Webview tooltips with wrapped text.
+
+- Open a worktree or export a selected chat from its history card. Global cards can open the conversation menu in the original workspace.
+
+- Show the current and original chat providers and switch a conversation to another configured provider while keeping its history and draft.
+
+- Show the current workspace history under **Conversaciones relacionadas con el proyecto** and saved chats from other workspaces under **Conversaciones globales**, with expandable lists and workspace labels on global cards.
+
+## 0.5.0
+
+- Show the current workspace history under **Chats del proyecto** and saved chats from other workspaces under **Chats globales**.
+
+- Keep rendered Markdown and validated file links stable while the assistant streams more text.
+
+- Expand **Completado** to see the steps for that turn. Local history retains a bounded preview of each step's output.
+
+- The **Guardar historial local** switch shows the workspace preference as soon as the chat opens and starts enabled in new workspaces.
+
+- Search saved chats across workspaces by title or message and open the result in its original workspace. The chat header shows whether local history is enabled, saving or in error.
+
+- Photos in sent messages open in the image viewer and restore with local history. Recovery preserves pending photo attachments and keeps restored queues paused.
+
+- Chat renders nested lists and quotes, task checkboxes, aligned tables, LaTeX, Mermaid previews and collapsible sections. External HTTPS image previews load on request.
 
 - The active command appears below the working status in the chat header for each turn.
 
@@ -10,7 +52,7 @@
 
 - Chat displays one icon for consecutive symbols with the same meaning.
 
-- Chat adds Lucide branch and tag icons beside inline Git references. Table cells wrap to fit narrow panels.
+- Chat shows branch and commit icons inside inline Git references. Table cells wrap to fit narrow panels.
 
 ## 0.4.5
 

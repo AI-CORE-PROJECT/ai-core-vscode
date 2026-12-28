@@ -11,8 +11,14 @@ function readableFormula(source) {
             [...(group ?? digit)].map(value => superscript[Number(value)]).join(''));
 }
 
-function setFormula(element, source) {
-    element.title = source;
+function setFormula(element, source, displayMode = false) {
+    if (typeof katex !== 'undefined' && source.length <= 8000) {
+        try {
+            katex.render(source, element, { displayMode, output: 'mathml', trust: false, maxExpand: 1000, maxSize: 10 });
+            return;
+        } catch { /* Keep incomplete or unsupported formulas readable. */ }
+    }
+    element.dataset.tooltip = source;
     element.textContent = readableFormula(source);
 }
 
@@ -36,11 +42,10 @@ const proseIcons = new Map([
     ['🎯', 'target', 'Objetivo'], ['🔧', 'wrench', 'Ajustes'], ['📄', 'file-text', 'Archivo'],
 ].flatMap(([characters, ...spec]) => Array.from(characters, character => [character, spec])));
 
-const branchMention = /^(?:ramas?|branches|branch|\u5206\u652f)$/iu;
 const repositoryMention = /^(?:repositorios?|repositor(?:y|ies)|\u4ed3\u5e93)$/iu;
 
 function appendProse(container, text) {
-    const fragments = text.split(/((?:[✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?|(?<![\p{L}\p{N}_])(?:ramas?|branches|branch|repositorios?|repositor(?:y|ies))(?![\p{L}\p{N}_])|\u5206\u652f|\u4ed3\u5e93))/giu);
+    const fragments = text.split(/((?:[✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?|(?<![\p{L}\p{N}_])(?:repositorios?|repositor(?:y|ies))(?![\p{L}\p{N}_])|\u4ed3\u5e93))/giu);
     let previousIcon;
     let spacing = '';
     for (const fragment of fragments) {
@@ -49,8 +54,7 @@ function appendProse(container, text) {
             spacing = fragment;
             continue;
         }
-        const mention = branchMention.test(fragment) ? 'git-branch' :
-            repositoryMention.test(fragment) ? 'book' : undefined;
+        const mention = repositoryMention.test(fragment) ? 'book' : undefined;
         const spec = proseIcons.get(fragment.replace(/\uFE0F$/, '')) ?? (mention ? [mention] : undefined);
         if (previousIcon && previousIcon === spec?.[0]) {
             spacing = '';
@@ -69,7 +73,7 @@ function appendProse(container, text) {
             } else {
                 glyph.setAttribute('role', 'img');
                 glyph.setAttribute('aria-label', uiText(label));
-                glyph.title = uiText(label);
+                glyph.dataset.tooltip = uiText(label);
             }
             glyph.append(icon('lucide-' + name));
             container.append(glyph);
@@ -82,8 +86,23 @@ function appendProse(container, text) {
 }
 
 function appendInline(container, text, format = true) {
-    const tokens = /(:codex-file-citation\{[^}\n]+\}|`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|\$[^$\n]+\$|\[[^\]\n]+\]\((?:<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)|https?:\/\/[^\s<>"`]+|file:\/\/\/[^\s<>"`]+)/gi;
+    const tokens = /(:codex-file-citation\{[^}\n]+\}|`[^`\n]+`|\*{3}[^*\n]+\*{3}|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|\\\(.+?\\\)|\$[^$\n]+\$|\[[^\]\n]+\]\((?:<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)|https?:\/\/[^\s<>"`]+|file:\/\/\/[^\s<>"`]+)/gi;
     for (const token of text.split(tokens)) {
+        if (format && /^\\\(.+\\\)$/.test(token)) {
+            const formula = document.createElement('span');
+            formula.className = 'math-source';
+            setFormula(formula, token.slice(2, -2));
+            container.append(formula);
+            continue;
+        }
+        if (format && /^\*{3}[^*]+\*{3}$/.test(token)) {
+            const strong = document.createElement('strong');
+            const emphasis = document.createElement('em');
+            appendInline(emphasis, token.slice(3, -3));
+            strong.append(emphasis);
+            container.append(strong);
+            continue;
+        }
         if (token.startsWith(':codex-file-citation{')) {
             const path = /\bpath="([^"]+)"/.exec(token)?.[1];
             const line = /\bline=(\d+)/.exec(token)?.[1];
@@ -112,17 +131,17 @@ function appendInline(container, text, format = true) {
             if (/^(?:[a-z]:[\\/]|\/[a-z]:\/|file:\/\/\/)/i.test(value) && addInlineLink(container, value, value, { implicit: true })) continue;
             if (/^[^<>\r\n]+\.[\w-]+(?::L?\d+|#L\d+)$/i.test(value) && addInlineLink(container, value, value, { implicit: true })) continue;
             const code = document.createElement('code');
-            code.textContent = value;
-            const branch = /^(?:main|master|(?:origin|upstream|refs\/(?:heads|remotes))\/[\w./-]+)$/.test(value);
+            const branch = /^(?:main|master|(?:origin|upstream|refs\/(?:heads|remotes)|feat(?:ure)?|fix|bugfix|hotfix|release|chore|docs|refactor|test|perf|build|ci|style)\/[\w./-]+)$/.test(value);
             const commit = /^[0-9a-f]{7,40}$/i.test(value) && /[a-f]/i.test(value);
             if (branch || commit) {
-                const reference = document.createElement('span');
-                reference.className = 'git-reference';
-                reference.append(icon(branch ? 'lucide-git-branch' : 'lucide-tag'), code);
-                container.append(reference);
+                code.className = 'git-reference';
+                const label = document.createElement('span');
+                label.textContent = value;
+                code.append(icon(branch ? 'lucide-git-branch' : 'lucide-tag'), label);
             } else {
-                container.append(code);
+                code.textContent = value;
             }
+            container.append(code);
         } else if (format && token.startsWith('**') && token.endsWith('**') && token.length > 4) {
             const strong = document.createElement('strong');
             appendInline(strong, token.slice(2, -2));
@@ -181,11 +200,12 @@ function tableCells(line) {
     return line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'));
 }
 
-function addTableRow(section, cells, tag, columns) {
+function addTableRow(section, cells, tag, alignment) {
     const row = document.createElement('tr');
-    for (let index = 0; index < columns; index++) {
+    for (let index = 0; index < alignment.length; index++) {
         const cell = document.createElement(tag);
         if (tag === 'th') cell.setAttribute('scope', 'col');
+        cell.dataset.align = alignment[index];
         const value = cells[index] ?? '';
         if (proseIcons.has(value.replace(/\uFE0F?\*?$/, ''))) cell.className = 'status-cell';
         appendInline(cell, value);
@@ -212,26 +232,72 @@ function renderReply(body, text, loadPreviews = true) {
         if (body.contains(figure)) artifactPreviews.delete(id);
     }
     body.replaceChildren();
+    renderBlocks(body, text.split(/\r?\n/), loadPreviews);
+}
+
+const streamingContainers = new Set(['p', 'blockquote', 'ul', 'ol', 'li', 'pre', 'code',
+    'div', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
+
+function updateStreamingReply(body, text) {
+    const next = document.createElement('div');
+    next.dataset.streamingDraft = '';
+    renderBlocks(next, text.split(/\r?\n/), false);
+    updateStreamingChildren(body, next);
+}
+
+function updateStreamingChildren(body, next) {
+    const current = [...body.childNodes];
+    const incoming = [...next.childNodes];
+    for (let index = 0; index < incoming.length; index++) {
+        const node = current[index];
+        const replacement = incoming[index];
+        if (!node) {
+            body.append(replacement);
+        } else if (node.dataset?.fileReference && node.dataset.fileReference === replacement.dataset?.fileReference &&
+            node.label === replacement.label && node.implicit === replacement.implicit &&
+            node.proseLabel === replacement.proseLabel) {
+            continue;
+        } else if (node.nodeType === 3 && replacement.nodeType === 3) {
+            if (node.data !== replacement.data) node.data = replacement.data;
+        } else if (streamingContainers.has(node.localName) &&
+            node.cloneNode(false).isEqualNode(replacement.cloneNode(false))) {
+            updateStreamingChildren(node, replacement);
+        } else if (!node.isEqualNode(replacement)) {
+            node.replaceWith(replacement);
+        }
+    }
+    for (const node of current.slice(incoming.length)) node.remove();
+}
+
+function renderBlocks(body, lines, loadPreviews, depth = 0) {
+    if (depth >= 24) {
+        body.append(lines.join('\n'));
+        return;
+    }
     let code;
-    let list;
+    let pre;
+    const lists = [];
     let paragraph;
-    const lines = text.split(/\r?\n/);
     for (let index = 0; index < lines.length; index++) {
         const line = lines[index];
         if (/^\s*```/.test(line)) {
             if (code) {
                 code.textContent = code.textContent.slice(0, -1);
                 highlightCode(code);
+                if (loadPreviews && code.dataset.language === 'mermaid' && code.textContent.length <= 4000) {
+                    addDiagramArtifact(pre, code.textContent);
+                }
                 code = undefined;
             } else {
-                const pre = document.createElement('pre');
+                pre = document.createElement('pre');
                 code = document.createElement('code');
                 code.dataset.language = line.trim().slice(3).trim().split(/\s/, 1)[0].toLowerCase();
                 pre.dataset.language = codeLanguage(code.dataset.language);
                 pre.append(code);
                 body.append(pre);
             }
-            list = paragraph = undefined;
+            lists.length = 0;
+            paragraph = undefined;
             continue;
         }
         if (code) {
@@ -240,7 +306,8 @@ function renderReply(body, text, loadPreviews = true) {
         }
         const image = /^\s*!\[([^\]]*)\]\((?:<([^>]+)>|([^\s)]+))\)\s*$/.exec(line);
         if (image && addImageArtifact(body, image[1], image[2] || image[3], loadPreviews)) {
-            list = paragraph = undefined;
+            lists.length = 0;
+            paragraph = undefined;
             continue;
         }
         if (line.includes('|') && index + 1 < lines.length) {
@@ -255,68 +322,120 @@ function renderReply(body, text, loadPreviews = true) {
                 const table = document.createElement('table');
                 const head = document.createElement('thead');
                 const rows = document.createElement('tbody');
-                addTableRow(head, cells, 'th', cells.length);
+                const alignment = divider.map(cell => cell.endsWith(':')
+                    ? cell.startsWith(':') ? 'center' : 'right' : 'left');
+                addTableRow(head, cells, 'th', alignment);
                 index += 2;
                 while (index < lines.length && lines[index].includes('|') && lines[index].trim()) {
-                    addTableRow(rows, tableCells(lines[index]), 'td', cells.length);
+                    addTableRow(rows, tableCells(lines[index]), 'td', alignment);
                     index++;
                 }
                 index--;
                 table.append(head, rows);
                 wrapper.append(table);
                 body.append(wrapper);
-                list = paragraph = undefined;
+                lists.length = 0;
+                paragraph = undefined;
                 continue;
             }
         }
         if (/^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(line)) {
             body.append(document.createElement('hr'));
-            list = paragraph = undefined;
-            continue;
-        }
-        if (/^\s*\$\$/.test(line)) {
-            const end = /^\s*\$\$.+\$\$\s*$/.test(line) ? index :
-                lines.findIndex((entry, position) => position > index && /\$\$\s*$/.test(entry));
-            if (end !== -1) {
-                const formula = document.createElement('div');
-                formula.className = 'math-source math-block';
-                setFormula(formula, lines.slice(index, end + 1).join('\n')
-                    .replace(/^\s*\$\$|\$\$\s*$/g, '').trim());
-                body.append(formula);
-                index = end;
-                list = paragraph = undefined;
-                continue;
-            }
-        }
-        const item = /^\s*(?:([-*+])|(\d+)[.)])\s+(.+)$/.exec(line);
-        if (item) {
-            const tag = item[2] ? 'OL' : 'UL';
-            if (list?.tagName !== tag) {
-                list = document.createElement(tag);
-                if (item[2]) list.start = Number(item[2]);
-                body.append(list);
-            }
-            const entry = document.createElement('li');
-            appendInline(entry, item[3]);
-            list.append(entry);
+            lists.length = 0;
             paragraph = undefined;
             continue;
         }
-        list = undefined;
+        const display = /^\s*(\$\$|\\\[)/.exec(line);
+        if (display) {
+            const closing = display[1] === '$$' ? /\$\$\s*$/ : /\\\]\s*$/;
+            const first = line.slice(display[0].length);
+            const end = closing.test(first) ? index :
+                lines.findIndex((entry, position) => position > index && closing.test(entry));
+            if (end !== -1) {
+                const formula = document.createElement('div');
+                formula.className = 'math-source math-block';
+                setFormula(formula, [first, ...lines.slice(index + 1, end + 1)].join('\n')
+                    .replace(closing, '').trim(), true);
+                body.append(formula);
+                index = end;
+                lists.length = 0;
+                paragraph = undefined;
+                continue;
+            }
+        }
+        const item = /^( *)(?:([-*+])|(\d+)[.)])( +)(.*)$/.exec(line.replace(/^\t+/, tabs => '    '.repeat(tabs.length)));
+        if (item) {
+            const indent = item[1].length;
+            const tag = item[3] ? 'ol' : 'ul';
+            while (lists.length && lists.at(-1).indent > indent) lists.pop();
+            if (lists.at(-1)?.indent === indent && lists.at(-1).tag !== tag) lists.pop();
+            let level = lists.at(-1);
+            if (level?.indent !== indent) {
+                const list = document.createElement(tag);
+                if (item[3]) list.start = Number(item[3]);
+                (level?.entry ?? body).append(list);
+                level = { list, indent, tag };
+                lists.push(level);
+            }
+            const entry = document.createElement('li');
+            const task = /^\[([ xX])\](?:\s+|$)/.exec(item[5]);
+            if (task) {
+                entry.className = 'task-list-item';
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = task[1].toLowerCase() === 'x';
+                checkbox.disabled = true;
+                checkbox.setAttribute('aria-label', item[5].slice(task[0].length));
+                entry.append(checkbox, ' ');
+            }
+            appendInline(entry, item[5].slice(task?.[0].length ?? 0));
+            level.list.append(entry);
+            level.entry = entry;
+            paragraph = undefined;
+            continue;
+        }
         if (!line.trim()) {
             paragraph = undefined;
             continue;
         }
-        if (/^>\s?/.test(line)) {
+        lists.length = 0;
+        if (/^ {0,3}>/.test(line)) {
             const quote = document.createElement('blockquote');
-            appendInline(quote, line.replace(/^>\s?/, ''));
-            while (/^>\s?/.test(lines[index + 1] ?? '')) {
-                quote.append(document.createElement('br'));
-                appendInline(quote, lines[++index].replace(/^>\s?/, ''));
+            const quoted = [];
+            while (/^ {0,3}>/.test(lines[index] ?? '')) {
+                quoted.push(lines[index++].replace(/^ {0,3}>[ \t]?/, ''));
             }
+            index--;
+            renderBlocks(quote, quoted, loadPreviews, depth + 1);
             body.append(quote);
             paragraph = undefined;
             continue;
+        }
+        if (/^\s*<details(?: open)?>\s*$/i.test(line)) {
+            const summary = /^\s*<summary>(.*?)<\/summary>\s*$/i.exec(lines[index + 1] ?? '');
+            let nesting = 1;
+            let end = index + 2;
+            if (summary) {
+                let fenced = false;
+                for (; end < lines.length; end++) {
+                    if (/^\s*```/.test(lines[end])) fenced = !fenced;
+                    if (fenced) continue;
+                    if (/^\s*<details(?: open)?>\s*$/i.test(lines[end])) nesting++;
+                    if (/^\s*<\/details>\s*$/i.test(lines[end]) && --nesting === 0) break;
+                }
+            }
+            if (summary && nesting === 0) {
+                const disclosure = document.createElement('details');
+                disclosure.open = / open>/i.test(line);
+                const label = document.createElement('summary');
+                appendInline(label, summary[1]);
+                disclosure.append(label);
+                renderBlocks(disclosure, lines.slice(index + 2, end), loadPreviews, depth + 1);
+                body.append(disclosure);
+                index = end;
+                paragraph = undefined;
+                continue;
+            }
         }
         const heading = /^(#{1,6})\s+(.+)$/.exec(line);
         if (heading) {

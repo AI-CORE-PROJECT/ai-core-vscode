@@ -211,6 +211,7 @@ test('Codex loads workspace history and resumes the stored thread without replay
                     return { thread: { turns: [{ items: [
                         { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: 'Previous question' }] },
                         { id: 'reply', type: 'agentMessage', text: 'Previous answer' },
+                        { id: 'photo', type: 'userMessage', content: [{ type: 'image', url: 'data:image/png;base64,AAAA' }] },
                     ] }] } };
                 case 'thread/resume':
                     assert.equal(params.threadId, 'stored-thread');
@@ -231,6 +232,7 @@ test('Codex loads workspace history and resumes the stored thread without replay
     assert.deepEqual(await chat.readThread(thread.id), [
         { id: 'prompt', role: 'user', text: 'Previous question' },
         { id: 'reply', role: 'assistant', text: 'Previous answer' },
+        { id: 'photo', role: 'user', text: '', images: ['data:image/png;base64,AAAA'] },
     ]);
     await chat.send('Follow-up', [], 'codex:stored-thread', '', '', workspace, 'manual', '', 'Previous question', '', thread.id);
     chat.finish('');

@@ -1,7 +1,7 @@
 const { uiText, setLanguage, resolveLanguage } = require('../media/language');
 const vscode = require('vscode');
 const { existsSync } = require('node:fs');
-const { open, realpath, stat } = require('node:fs/promises');
+const { mkdir, open, realpath, stat } = require('node:fs/promises');
 const { homedir } = require('node:os');
 const { tmpdir } = require('node:os');
 const { basename, extname, isAbsolute, join, relative, resolve, sep } = require('node:path');
@@ -11,7 +11,7 @@ const { createInteractions } = require('./interaction');
 const { turnNotification, showWindowsToast } = require('./notifications');
 const { CodexChat, permissionModes } = require('./codex-chat');
 const { codexQuotaWindows, readCodexAccount, readCodexUsage, readClaudeAccount, readCopilotAccount, readCopilotUsage } = require('./accounts');
-const { linkPreview } = require('./link-preview');
+const { linkPreview, remoteImagePreview } = require('./link-preview');
 const { registerFileIcons } = require('./file-icons');
 const { loadToolCatalog } = require('./tool-catalog');
 const { catalog } = require('./capabilities');
@@ -20,7 +20,9 @@ const { Checkpoints, identity } = require('./checkpoints');
 const { createWorktree } = require('./worktree');
 const { registerTurnReview } = require('./turn-review');
 
-const imageData = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+const { isChatImage, packHistory, unpackHistory, recoveryWithinLimit } = require('./chat-history');
+const { workspaceHistoryKey, updateWorkspaceIndex, readWorkspaceIndexes, searchWorkspaceIndexes,
+    writeHistoryFile, consumeHistoryRequest } = require('./global-history');
 
 const providers = {
     codex: { name: 'Codex', company: 'OpenAI', executable: 'codex', login: ['login'], logout: ['logout'], read: readCodexAccount, readQuota: readCodexUsage },
@@ -255,7 +257,111 @@ function activate(context) {
         }
     }
     const history = context.workspaceState.get('chatHistorySnapshot');
+    const isHistoryEnabled = () => context.workspaceState.get('chatHistorySnapshot')?.persistent ??
+        context.workspaceState.get('chatHistoryEnabled', true);
     let historyWrites = Promise.resolve();
+    const workspaceUri = vscode.workspace.workspaceFile ?? (folders.length === 1 ? folders[0].uri : undefined);
+    const indexedWorkspace = workspaceUri && ['file', 'vscode-remote'].includes(workspaceUri.scheme) && {
+        uri: workspaceUri.toString(), name: vscode.workspace.name || basename(workspaceUri.path),
+    };
+    const indexDirectory = join(context.globalStorageUri.fsPath, 'chat-search');
+    const requestDirectory = join(context.globalStorageUri.fsPath, 'chat-open');
+    const requestFilename = uri => workspaceHistoryKey(uri) + '.json';
+    let pendingHistoryOpen;
+    let revealHistoryConversation;
+    let indexError = false;
+    async function refreshHistoryIndex(entries) {
+        if (!indexedWorkspace) return;
+        try {
+            await updateWorkspaceIndex(indexDirectory, indexedWorkspace, entries);
+            indexError = false;
+        } catch {
+            indexError = true;
+        }
+    }
+    async function receiveHistoryRequest() {
+        try {
+            const request = await consumeHistoryRequest(join(requestDirectory, requestFilename(indexedWorkspace.uri)));
+            if (!request) return;
+            pendingHistoryOpen = request;
+            await vscode.commands.executeCommand('ai-core.chat.focus');
+            await revealHistoryConversation?.();
+        } catch {
+            void vscode.window.showErrorMessage(uiText('No se pudo abrir la conversación guardada.'));
+        }
+    }
+    if (indexedWorkspace) {
+        const requestWatcher = vscode.workspace.createFileSystemWatcher(
+            new vscode.RelativePattern(vscode.Uri.file(requestDirectory), requestFilename(indexedWorkspace.uri)));
+        context.subscriptions.push(requestWatcher,
+            requestWatcher.onDidCreate(() => { if (vscode.window.state.focused) void receiveHistoryRequest(); }),
+            requestWatcher.onDidChange(() => { if (vscode.window.state.focused) void receiveHistoryRequest(); }),
+            vscode.window.onDidChangeWindowState(state => {
+                if (state.focused) void receiveHistoryRequest();
+            }));
+    }
+    async function openIndexedConversation(result) {
+        const request = { id: result.id, provider: result.provider, expires: Date.now() + 120000 };
+        if (result.workspace.uri === indexedWorkspace?.uri) {
+            pendingHistoryOpen = request;
+            await vscode.commands.executeCommand('ai-core.chat.focus');
+            await revealHistoryConversation?.();
+        } else {
+            const target = vscode.Uri.parse(result.workspace.uri);
+            await vscode.workspace.fs.stat(target);
+            await mkdir(requestDirectory, { recursive: true });
+            await writeHistoryFile(join(requestDirectory, requestFilename(result.workspace.uri)), request);
+            await vscode.commands.executeCommand('vscode.openFolder', target, true);
+        }
+    }
+
+    async function searchGlobalHistory() {
+        const picker = vscode.window.createQuickPick();
+        picker.title = uiText('Buscar en el historial global');
+        picker.placeholder = uiText('Busca por título, mensaje, espacio de trabajo o proveedor');
+        picker.busy = true;
+        let indexes = [];
+        let hidden = false;
+        function updateResults() {
+            const date = new Intl.DateTimeFormat(locale.language, { dateStyle: 'medium', timeStyle: 'short' });
+            picker.items = searchWorkspaceIndexes(indexes, picker.value).map(result => ({
+                label: result.title.replace(/\$\(/g, '\\$('),
+                description: [result.workspace.name, providers[result.provider]?.name, result.updatedAt && date.format(result.updatedAt),
+                    result.archived && uiText('Archivada')].filter(Boolean).join(' · '),
+                detail: vscode.Uri.parse(result.workspace.uri).fsPath,
+                alwaysShow: true,
+                result,
+            }));
+        }
+        picker.onDidChangeValue(updateResults);
+        picker.onDidHide(() => { hidden = true; picker.dispose(); });
+        picker.onDidAccept(async () => {
+            const result = picker.selectedItems[0]?.result;
+            if (!result) return;
+            picker.hide();
+            try {
+                await openIndexedConversation(result);
+            } catch {
+                void vscode.window.showErrorMessage(uiText('No se pudo abrir la conversación guardada.'));
+            }
+        });
+        picker.show();
+        try {
+            await historyWrites;
+            indexes = await readWorkspaceIndexes(indexDirectory);
+            if (!hidden) {
+                updateResults();
+                if (indexError) picker.placeholder = uiText('No se pudo actualizar el índice de este espacio de trabajo.');
+                else if (!indexes.length) picker.placeholder = uiText('Todavía no hay conversaciones guardadas para buscar.');
+            }
+        } catch {
+            if (!hidden) picker.hide();
+            void vscode.window.showErrorMessage(uiText('No se pudo leer el historial global.'));
+        } finally {
+            if (!hidden) picker.busy = false;
+        }
+    }
+    context.subscriptions.push(vscode.commands.registerCommand('aiCore.searchGlobalHistory', searchGlobalHistory));
     if (Array.isArray(history?.checkpoints)) {
         const checkpoints = history.checkpoints.filter(row => row?.[1]?.expires > Date.now());
         if (checkpoints.length !== history.checkpoints.length) {
@@ -263,6 +369,8 @@ function activate(context) {
                 .catch(() => notifyProject(uiText('No se pudieron eliminar las capturas caducadas.')));
         }
     }
+    historyWrites = historyWrites.then(() => refreshHistoryIndex(isHistoryEnabled()
+        ? history?.entries ?? context.workspaceState.get('chatHistory', []) : []));
     const toolCatalog = loadToolCatalog(join(homedir(), '.ai-core')).catch(() => []);
     const reviewTurnFiles = registerTurnReview(vscode, context, openFileLink, notifyProject);
     let selected = incoming?.provider ?? context.globalState.get('activeProvider', 'codex');
@@ -306,7 +414,11 @@ function activate(context) {
                 const css = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.css'));
                 const script = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.js'));
                 const logo = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'ai-core.svg'));
-                view.webview.options = { enableScripts: true, localResourceRoots: [media] };
+                const mathScript = vscode.Uri.file(require.resolve('katex/dist/katex.min.js'));
+                view.webview.options = {
+                    enableScripts: true,
+                    localResourceRoots: [media, vscode.Uri.joinPath(mathScript, '..')],
+                };
 
                 const fileIcons = registerFileIcons(vscode, view.webview);
                 const revisions = new Map();
@@ -553,6 +665,29 @@ function activate(context) {
                     void refreshQuota(id);
                 }
 
+                revealHistoryConversation = async () => {
+                    if (!pendingHistoryOpen || !historyReady || disposed) return;
+                    const { id, provider, expires } = pendingHistoryOpen;
+                    pendingHistoryOpen = undefined;
+                    if (expires <= Date.now()) return;
+                    const stored = context.workspaceState.get('chatHistorySnapshot')?.entries ??
+                        context.workspaceState.get('chatHistory', []);
+                    if (!isHistoryEnabled() || !Object.hasOwn(providers, provider) ||
+                        !stored.some(([entryId, entry]) => entryId === id && entry.provider === provider)) {
+                        void vscode.window.showWarningMessage(uiText('La conversación guardada ya no está disponible.'));
+                        return;
+                    }
+                    if (preparing || activeTurn || chats.get(selected)?.active) {
+                        void vscode.window.showInformationMessage(uiText('Espera a que termine el turno actual para abrir otra conversación.'));
+                        return;
+                    }
+                    if (selected !== provider) {
+                        selected = provider;
+                        await refresh();
+                    }
+                    publish({ type: 'global-history-open', id });
+                };
+
                 const unreadTurns = new Map();
                 let notificationTurn;
                 function refreshTurnBadge() {
@@ -617,17 +752,27 @@ function activate(context) {
                                 text: uiText('No se pudo guardar el modelo y el esfuerzo para la próxima sesión.') });
                         }
                     } else if (message?.type === 'choose-agent' && !activeTurn && !preparing) {
-                        const choices = Object.entries(providers).filter(([id]) => id !== selected)
+                        const choices = Object.entries(providers).filter(([id]) => id !== (message.switchProvider === true ? message.from : selected))
                             .map(([id, agent]) => ({ label: agent.name, id }));
-                        const choice = await vscode.window.showQuickPick(choices, { title: uiText('Continuar con otro agente') });
-                        if (choice) publish({ type: 'agent-chosen', provider: choice.id, source: message.source });
+                        const choice = await vscode.window.showQuickPick(choices, { title: uiText(message.switchProvider === true ? 'Cambiar de proveedor' : 'Continuar con otro agente') });
+                        if (!choice) return;
+                        if (message.switchProvider === true) {
+                            await refresh(choice.id, true);
+                            if (disposed || activeTurn || preparing) return;
+                            if (!ready(choice.id)) {
+                                void notifyProject(uiText('Configura la cuenta del proveedor elegido antes de cambiar.'));
+                                return;
+                            }
+                        }
+                        publish({ type: 'agent-chosen', provider: choice.id, source: message.source,
+                            switchProvider: message.switchProvider === true });
                     } else if (message?.type === 'open-worktree' && vscode.workspace.isTrusted) {
                         const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(workspaceDirectory()));
                         if (!folder || folder.uri.scheme !== 'file') {
                             void notifyProject(uiText('Abre una carpeta local con un repositorio Git.'));
                             return;
                         }
-                        const provider = selected;
+                        const provider = Object.hasOwn(providers, message.provider) ? message.provider : selected;
                         let directory;
                         try {
                             directory = await createWorktree(folder.uri.fsPath, async (branch, target, commit) => {
@@ -723,7 +868,7 @@ function activate(context) {
                             .filter(Boolean).join('\n');
                         if (typeof message.conversation !== 'string' || message.conversation.length > 64 ||
                             !Array.isArray(images) || images.length > 4 || (!text && !images.length && !attachedContext) || text.length > 20000 ||
-                            !images.every(url => typeof url === 'string' && url.length <= 6990550 && imageData.test(url))) {
+                            !images.every(isChatImage)) {
                             publish({ type: 'done', error: uiText('Comprueba el mensaje y las imágenes adjuntas e inténtalo de nuevo.') });
                             return;
                         }
@@ -766,9 +911,26 @@ function activate(context) {
                             finally { activePreviews--; }
                         }
                         publish({ type: 'web-link-preview', id: message.id, preview });
-                    } else if (message?.type === 'image-preview') {
-                        if (!vscode.workspace.isTrusted || typeof message.id !== 'string' || message.id.length > 80) return;
-                        const url = await imagePreview(message.target).catch(() => undefined);
+                    } else if (message?.type === 'image-preview' || message?.type === 'mermaid-preview') {
+                        if (typeof message.id !== 'string' || message.id.length > 80) return;
+                        let url;
+                        if (typeof message.target === 'string') {
+                            try {
+                                if (message.type === 'mermaid-preview' && message.target.length <= 4000) {
+                                    const { renderMermaidSVG } = await import('beautiful-mermaid');
+                                    const svg = renderMermaidSVG(message.target);
+                                    url = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+                                } else if (message.type === 'image-preview' && vscode.workspace.isTrusted) {
+                                    if (!/^https:\/\//i.test(message.target)) {
+                                        url = await imagePreview(message.target);
+                                    } else if (activePreviews < 3) {
+                                        activePreviews++;
+                                        try { url = await remoteImagePreview(message.target); }
+                                        finally { activePreviews--; }
+                                    }
+                                }
+                            } catch { /* The original source or link stays available. */ }
+                        }
                         publish({ type: 'image-preview', id: message.id, url });
                     } else if (message?.type === 'turn-file-review') {
                         const reverting = ['revert', 'file-revert', 'redo', 'file-redo'].includes(message.action);
@@ -868,23 +1030,57 @@ function activate(context) {
                     } else if (message?.type === 'session-save') {
                         const state = message.state;
                         historyWrites = historyWrites.then(async () => {
-                            const enabled = context.workspaceState.get('chatHistorySnapshot')?.persistent ??
-                                context.workspaceState.get('chatHistoryEnabled', true);
-                            const overflow = JSON.stringify(state ?? null).length > 16000000;
-                            if (overflow) throw new Error('Recovery limit exceeded');
+                            const enabled = isHistoryEnabled();
+                            if (enabled && !recoveryWithinLimit(state)) throw new Error('Recovery limit exceeded');
                             await context.workspaceState.update('chatRecovery', enabled && state || undefined);
+                            publish({ type: 'session-saved' });
                         }).catch(() => publish({ type: 'session-error' }));
+                    } else if (message?.type === 'global-history-search') {
+                        await searchGlobalHistory();
+                    } else if (message?.type === 'global-history-list') {
+                        const { revision, query, from, until } = message;
+                        if (!Number.isSafeInteger(revision) || typeof query !== 'string') return;
+                        try {
+                            const indexes = (await readWorkspaceIndexes(indexDirectory))
+                                .filter(index => index.workspace.uri !== indexedWorkspace?.uri);
+                            const searchByArchiveStatus = archived => searchWorkspaceIndexes(indexes.map(index => ({
+                                ...index, conversations: index.conversations.filter(entry => !!entry.archived === archived &&
+                                    (!Number.isFinite(from) || entry.updatedAt >= from) &&
+                                    (!Number.isFinite(until) || entry.updatedAt < until)),
+                            })), query).map(entry => ({
+                                ...entry, providerName: providers[entry.provider]?.name,
+                                originProviderName: providers[entry.originProvider]?.name,
+                            }));
+                            publish({ type: 'global-history-list', revision,
+                                entries: searchByArchiveStatus(false), archivedEntries: searchByArchiveStatus(true) });
+                        } catch {
+                            publish({ type: 'global-history-list', revision,
+                                error: uiText('No se pudo cargar el historial global.') });
+                        }
+                    } else if (message?.type === 'global-history-select') {
+                        try {
+                            const index = (await readWorkspaceIndexes(indexDirectory)).find(({ workspace }) =>
+                                workspace.uri === message.workspace && workspace.uri !== indexedWorkspace?.uri);
+                            const entry = index?.conversations.find(({ id }) => id === message.id);
+                            if (!entry) {
+                                void vscode.window.showWarningMessage(uiText('La conversación guardada ya no está disponible.'));
+                                return;
+                            }
+                            await openIndexedConversation({ ...entry, workspace: index.workspace });
+                        } catch {
+                            void vscode.window.showErrorMessage(uiText('No se pudo abrir la conversación guardada.'));
+                        }
                     } else if (message?.type === 'history-load') {
                         try {
                             await historyWrites;
                             const snapshot = context.workspaceState.get('chatHistorySnapshot') ?? {
                                 entries: context.workspaceState.get('chatHistory', []),
-                                persistent: context.workspaceState.get('chatHistoryEnabled', true),
+                                persistent: isHistoryEnabled(),
                             };
                             if (!Array.isArray(snapshot.entries) || typeof snapshot.persistent !== 'boolean') {
                                 throw new Error('Invalid local history');
                             }
-                            const entries = structuredClone(snapshot.entries);
+                            const entries = unpackHistory(structuredClone(snapshot));
                             const restored = await checkpoints.restoredFiles(vscode);
                             for (const [, entry] of entries) {
                                 for (const record of entry.records ?? []) {
@@ -893,11 +1089,12 @@ function activate(context) {
                                     }
                                 }
                             }
-                            publish({ type: 'history-load', entries, restored: [...restored], persistent: snapshot.persistent,
+                            publish({ type: 'history-load', entries, restored: [...restored], persistent: snapshot.persistent, indexError,
                                 worktreeDraft: incoming && { provider: incoming.provider, text: incoming.text },
                                 recovery: snapshot.persistent ? context.workspaceState.get("chatRecovery") : undefined });
                             historyReady = true;
                             revealPendingResult();
+                            void revealHistoryConversation();
                             if (incoming) {
                                 incoming = undefined;
                                 await context.globalState.update(incomingKey, undefined);
@@ -907,18 +1104,22 @@ function activate(context) {
                         }
                     } else if (message?.type === 'history-save') {
                         const data = Array.isArray(message.entries) ? message.entries : [];
-                        if (JSON.stringify(data).length > 16000000) {
-                            publish({ type: 'history-save-error', revision: message.revision,
-                                error: uiText('El historial supera el l\u00edmite de almacenamiento local.') });
-                            return;
-                        }
                         const persistent = message.persistent === true;
                         historyWrites = historyWrites.then(async () => {
+                            let snapshot;
+                            try {
+                                snapshot = packHistory(persistent ? data : []);
+                            } catch (error) {
+                                publish({ type: 'history-save-error', revision: message.revision,
+                                    error: uiText(error instanceof RangeError ? 'El historial supera el límite de almacenamiento local.' :
+                                        'No se pudo guardar el historial local.') });
+                                return;
+                            }
                             if (!persistent) {
                                 await context.workspaceState.update('chatRecovery', undefined);
                                 await context.workspaceState.update('notificationTargets', undefined);
                             }
-                            await context.workspaceState.update('chatHistorySnapshot', { persistent, entries: persistent ? data : [],
+                            await context.workspaceState.update('chatHistorySnapshot', { ...snapshot, persistent,
                                 checkpoints: persistent ? checkpoints.snapshot(data) : [] });
                             if (context.workspaceState.get('chatHistory') !== undefined) {
                                 await context.workspaceState.update('chatHistory', undefined);
@@ -926,7 +1127,8 @@ function activate(context) {
                             if (context.workspaceState.get('chatHistoryEnabled') !== undefined) {
                                 await context.workspaceState.update('chatHistoryEnabled', undefined);
                             }
-                            publish({ type: 'history-saved', revision: message.revision });
+                            await refreshHistoryIndex(persistent ? data : []);
+                            publish({ type: 'history-saved', revision: message.revision, indexError });
                         }).catch(() => publish({ type: 'history-save-error', revision: message.revision,
                             error: uiText('No se pudo guardar el historial local.') }));
                     } else if (message?.type === 'history-action' && !chat?.active) {
@@ -1054,10 +1256,12 @@ function activate(context) {
                     if (view.visible) publish({ type: 'interface-language', ...locale });
                 });
                 view.webview.html = render(css, script, logo, nonce, view.webview.cspSource, selected,
-                    ['language.js', 'file-icons.js', 'session.js', 'context.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name))), locale.language, locale.preference);
+                    [view.webview.asWebviewUri(mathScript), ...['language.js', 'file-icons.js', 'session.js', 'context.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name)))], locale.language, locale.preference, isHistoryEnabled());
                 view.onDidDispose(() => {
                     visibility.dispose();
                     if (languageView === view.webview) languageView = undefined;
+                    historyReady = false;
+                    revealHistoryConversation = undefined;
                     disposed = true;
                     deliverFile = undefined;
                     interactions.cancel();
@@ -1073,9 +1277,10 @@ function activate(context) {
         }, { webviewOptions: { retainContextWhenHidden: true } }),
     );
     if (incoming) void vscode.commands.executeCommand('ai-core.chat.focus');
+    if (indexedWorkspace) void receiveHistoryRequest();
 }
 
-function render(css, script, logo, nonce, source, providerId, modules = [], language = 'es', preference = language) {
+function render(css, script, logo, nonce, source, providerId, modules = [], language = 'es', preference = language, historyEnabled = true) {
     const icon = name => `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"/></svg>`;
     return `<!doctype html>
 <html lang="${language}" data-language-preference="${preference}">
@@ -1127,6 +1332,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-grip" viewBox="0 0 16 16" stroke="none" fill="currentColor"><circle cx="6" cy="3" r="1.1"/><circle cx="10" cy="3" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="13" r="1.1"/><circle cx="10" cy="13" r="1.1"/></symbol>
         <symbol id="icon-ellipsis" viewBox="0 0 16 16" stroke="none" fill="currentColor"><circle cx="3" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="13" cy="8" r="1.2"/></symbol>
         <!-- lucide-static 1.96.0, see docs/LUCIDE-LICENSE.md -->
+        <symbol id="icon-lucide-circle-gauge" viewBox="0 0 24 24"><path d="M15.6 2.7a10 10 0 1 0 5.7 5.7" /><circle cx="12" cy="12" r="2" /><path d="M13.4 10.6 19 5" /></symbol>
         <symbol id="icon-lucide-git-branch" viewBox="0 0 24 24"><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></symbol>
         <symbol id="icon-lucide-tag" viewBox="0 0 24 24"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z" /><circle cx="7.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
         <symbol id="icon-lucide-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></symbol>
@@ -1153,7 +1359,9 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-web-link" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-9 9m7-1v6H5V7h6"/></symbol>
         <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
         <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></symbol>
+        <symbol id="icon-filter" viewBox="0 0 24 24"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></symbol>
         <symbol id="icon-spinner" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9"/></symbol>
+        <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
         <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
         <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></symbol>
         <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.5 7M3 5v5h5m4-3v5l3 2"/></symbol>
@@ -1168,12 +1376,13 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
     <header class="topbar">
         <span class="brand"><button id="active-provider" class="quiet" type="button" aria-expanded="false" aria-controls="settings">${icon("provider-" + providerId)}<span id="active-provider-name">${providers[providerId].name}</span></button></span>
         <div class="toolbar">
+            <span id="history-save-status" role="status">${historyEnabled ? 'Historial activado' : 'Historial desactivado'}</span>
             <div id="usage-warning" class="quota-alert" hidden>
-                <span class="quota-alert-icon" tabindex="0" role="img" aria-label="Cuota" aria-describedby="quota-tooltip">${icon("usage")}<span id="quota-badge-count" aria-hidden="true"></span></span>
+                <span class="quota-alert-icon" tabindex="0" role="img" aria-label="Cuota" aria-describedby="quota-tooltip">${icon("lucide-circle-gauge")}<span id="quota-badge-count" aria-hidden="true"></span></span>
                 <div id="quota-tooltip" role="tooltip"></div>
             </div>
-            <button id="new" class="quiet" type="button" aria-label="Nueva conversaci&#243;n" title="Nueva conversaci&#243;n">${icon("compose")}</button>
-            <button id="setup" class="quiet" type="button" aria-label="Ajustes" title="Ajustes" aria-expanded="false" aria-controls="settings">${icon("settings")}</button>
+            <button id="new" class="quiet" type="button" aria-label="Nueva conversaci&#243;n" data-tooltip="Nueva conversaci&#243;n">${icon("compose")}</button>
+            <button id="setup" class="quiet" type="button" aria-label="Ajustes" data-tooltip="Ajustes" aria-expanded="false" aria-controls="settings">${icon("settings")}</button>
         </div>
     </header>
     <dialog id="settings" class="sidebar-dialog" aria-labelledby="setup-title">
@@ -1204,7 +1413,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     <div class="profile-heading">
                         <h2 id="profile-provider"></h2>
                         <span id="profile-active" hidden>${icon("check")}Activo en el chat</span>
-                        <button id="refresh" class="quiet" type="button" aria-label="Actualizar cuenta" title="Actualizar cuenta">${icon("refresh")}</button>
+                        <button id="refresh" class="quiet" type="button" aria-label="Actualizar cuenta" data-tooltip="Actualizar cuenta">${icon("refresh")}</button>
                     </div>
                     <div id="profile-account"></div>
                     <div class="profile-badges">
@@ -1251,7 +1460,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                             <label for="save-history">${icon("history")}Guardar historial local</label>
                             <p id="history-setting-help" class="settings-help">Conserva conversaciones, borradores y mensajes en cola con sus adjuntos en este espacio de trabajo.</p>
                         </div>
-                        <input id="save-history" class="settings-switch" type="checkbox" role="switch" aria-describedby="history-setting-help">
+                        <input id="save-history" class="settings-switch" type="checkbox" role="switch" aria-describedby="history-setting-help"${historyEnabled ? ' checked' : ''}>
                     </div>
                     <div class="preference-permission">
                         <label for="turn-notifications">${icon("bell")}Notificaciones</label>
@@ -1295,11 +1504,25 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
     <dialog id="image-zoom" class="sidebar-dialog" aria-labelledby="image-zoom-title">
         <div class="sidebar-dialog-header">
             <h1 id="image-zoom-title">Vista ampliada</h1>
-            <button id="image-zoom-close" class="quiet" type="button" aria-label="Cerrar imagen ampliada" title="Cerrar" autofocus>${icon("close")}</button>
+            <button id="image-zoom-close" class="quiet" type="button" aria-label="Cerrar imagen ampliada" data-tooltip="Cerrar" autofocus>${icon("close")}</button>
         </div>
         <div class="sidebar-dialog-body image-zoom-body">
             <img id="image-zoom-preview" alt="">
         </div>
+    </dialog>
+    <dialog id="history-date-dialog" class="sidebar-dialog" aria-labelledby="history-date-title">
+        <div class="sidebar-dialog-header">
+            <h1 id="history-date-title">${icon("filter")}<span>Filtrar por fecha</span></h1>
+            <button id="history-date-close" class="quiet" type="button" aria-label="Cerrar" data-tooltip="Cerrar">${icon("close")}</button>
+        </div>
+        <form id="history-date-form" class="sidebar-dialog-body history-date-fields">
+            <label><span>Desde</span><input id="history-date-from" type="date" autofocus></label>
+            <label><span>Hasta</span><input id="history-date-to" type="date"></label>
+        </form>
+        <footer class="sidebar-dialog-footer">
+            <button id="clear-history-dates" class="quiet" type="button">Limpiar fechas</button>
+            <button type="submit" form="history-date-form">Aplicar</button>
+        </footer>
     </dialog>
     <main>
         <div id="chat" hidden>
@@ -1307,40 +1530,66 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <div class="history-search-field">
                     ${icon("search")}
                     <input id="history-search" type="search" placeholder="Buscar conversaciones" aria-label="Buscar conversaciones">
-                    <button id="clear-history-search" class="quiet" type="button" aria-label="Limpiar b&#250;squeda" title="Limpiar b&#250;squeda (Esc)" hidden>${icon("close")}</button>
+                    <button id="clear-history-search" class="quiet" type="button" aria-label="Limpiar b&#250;squeda" data-tooltip="Limpiar b&#250;squeda (Esc)" hidden>${icon("close")}</button>
+                    <button id="history-date-filter" class="quiet" type="button" aria-label="Filtrar por fecha" data-tooltip="Filtrar por fecha" aria-haspopup="dialog" aria-controls="history-date-dialog">${icon("filter")}</button>
                 </div>
-                <div class="history-filters">
-                    <span id="history-count"></span>
-                    <button id="show-archived" class="quiet" type="button" aria-pressed="false">${icon("archive")}<span>Mostrar archivadas</span></button>
+                <div id="history-scroll">
+                    <section class="history-section" aria-labelledby="project-history-title">
+                        <div class="history-section-header">
+                            <h2 id="project-history-title">${icon("folder")}<span>Conversaciones relacionadas con el proyecto</span></h2>
+                            <span id="history-count"></span>
+                        </div>
+                        <div id="history-stop-slot">
+                            <button id="stop-background" class="quiet history-stop" type="button" aria-label="Detener respuesta en curso" data-tooltip="Detener respuesta en curso" hidden>${icon("stop")}<span>Detener</span></button>
+                        </div>
+                        <p id="provider-history-status" role="status" hidden></p>
+                        <p id="history-loading" role="status">Cargando historial&#8230;</p>
+                        <p id="history-error" role="status"></p>
+                        <button id="history-reload" class="quiet" type="button" hidden>Reintentar carga</button>
+                        <p id="history-no-results" hidden>No hay conversaciones con estos filtros.</p>
+                        <section id="history-empty" hidden>
+                            <p>Te damos la bienvenida a AI-CORE.</p>
+                            <button id="first-conversation" type="button">Nueva conversaci&#243;n</button>
+                        </section>
+                        <section id="draft-section" hidden>
+                            <h2>Borradores sin enviar</h2>
+                            <div id="unsent-drafts"></div>
+                        </section>
+                        <div id="history"></div>
+                        <button class="quiet history-expand" type="button" aria-controls="history" aria-expanded="false" hidden>
+                            ${icon("chevron")}<span>Ver todos los chats</span>
+                        </button>
+                    </section>
+                    <section class="history-section" aria-labelledby="global-history-title">
+                        <div class="history-section-header">
+                            <h2 id="global-history-title">${icon("globe")}<span>Conversaciones globales</span></h2>
+                            <button id="global-history-search" class="quiet" type="button" aria-label="Buscar en todos los espacios" data-tooltip="Buscar en todos los espacios">${icon("search")}</button>
+                        </div>
+                        <p id="global-history-status" class="history-section-status" role="status">Cargando historial global…</p>
+                        <div id="global-history"></div>
+                        <button class="quiet history-expand" type="button" aria-controls="global-history" aria-expanded="false" hidden>
+                            ${icon("chevron")}<span>Ver todos los chats</span>
+                        </button>
+                    </section>
+                    <details id="archived-history-section" class="history-section">
+                        <summary class="quiet">${icon("archive")}<span>Conversaciones archivadas</span>${icon("chevron")}</summary>
+                        <p id="archived-history-empty" class="history-section-status" hidden>No hay conversaciones archivadas con estos filtros.</p>
+                        <div id="archived-project-history"></div>
+                        <div id="archived-global-history"></div>
+                    </details>
                 </div>
-                <div id="history-stop-slot">
-                    <button id="stop-background" class="quiet history-stop" type="button" aria-label="Detener respuesta en curso" title="Detener respuesta en curso" hidden>${icon("stop")}<span>Detener</span></button>
-                </div>
-                <p id="provider-history-status" role="status" hidden></p>
-                <p id="history-loading" role="status">Cargando historial&#8230;</p>
-                <p id="history-error" role="status"></p>
-                <button id="history-reload" class="quiet" type="button" hidden>Reintentar carga</button>
-                <p id="history-no-results" hidden>No hay conversaciones con estos filtros.</p>
-                <section id="history-empty" hidden>
-                    <p>Te damos la bienvenida a AI-CORE.</p>
-                    <button id="first-conversation" type="button">Nueva conversaci&#243;n</button>
-                </section>
-                <section id="draft-section" hidden>
-                    <h2>Borradores sin enviar</h2>
-                    <div id="unsent-drafts"></div>
-                </section>
-                <div id="history"></div>
             </nav>
             <p id="history-save-error" class="chat-status" role="status"></p>
             <button id="retry-history-save" class="quiet" type="button" hidden>Reintentar guardado</button>
             <div id="conversation-bar" hidden>
-                <button id="back" class="quiet" type="button" aria-label="Volver al historial" title="Volver al historial">${icon("back")}</button>
+                <button id="back" class="quiet" type="button" aria-label="Volver al historial" data-tooltip="Volver al historial">${icon("back")}</button>
                 ${icon("conversation")}
                 <h1 id="conversation-title"></h1>
                 <details id="chat-actions">
-                    <summary class="quiet" aria-label="Acciones de la conversaci&#243;n" title="Acciones de la conversación">${icon("ellipsis")}</summary>
+                    <summary class="quiet" aria-label="Acciones de la conversaci&#243;n" data-tooltip="Acciones de la conversación">${icon("ellipsis")}</summary>
                     <div class="popup chat-actions">
                         <button class="quiet" id="find-chat" type="button">${icon("search")} Buscar en este chat</button>
+                        <button class="quiet" id="switch-chat-provider" type="button">Cambiar de proveedor</button>
                         <button class="quiet" id="handoff-chat" type="button">Continuar con otro agente</button>
                         <button class="quiet" id="worktree-chat" type="button">Abrir en un worktree</button>
                         <button class="quiet" id="rename-chat" type="button">Renombrar</button>
@@ -1358,20 +1607,20 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             <div id="chat-find" role="search" aria-label="Buscar en este chat" hidden>
                 <input id="chat-find-input" type="search" aria-label="Buscar en este chat" placeholder="Buscar en este chat">
                 <span id="chat-find-count" role="status"></span>
-                <button id="chat-find-prev" class="quiet" type="button" aria-label="Resultado anterior" title="Anterior (Mayús + Enter)">${icon("chevron")}</button>
-                <button id="chat-find-next" class="quiet" type="button" aria-label="Resultado siguiente" title="Siguiente (Enter)">${icon("chevron")}</button>
-                <button id="chat-find-close" class="quiet" type="button" aria-label="Cerrar búsqueda" title="Cerrar (Esc)">${icon("close")}</button>
+                <button id="chat-find-prev" class="quiet" type="button" aria-label="Resultado anterior" data-tooltip="Anterior (Mayús + Enter)">${icon("chevron")}</button>
+                <button id="chat-find-next" class="quiet" type="button" aria-label="Resultado siguiente" data-tooltip="Siguiente (Enter)">${icon("chevron")}</button>
+                <button id="chat-find-close" class="quiet" type="button" aria-label="Cerrar búsqueda" data-tooltip="Cerrar (Esc)">${icon("close")}</button>
             </div>
             <div id="transcript" aria-label="Conversación"></div>
             <div class="scroll-end-anchor">
                 <button id="last-result" type="button" class="quiet" hidden>Último cierre</button>
-                <button id="scroll-end" type="button" class="quiet" title="Ir al último mensaje"
+                <button id="scroll-end" type="button" class="quiet" data-tooltip="Ir al último mensaje"
                     aria-label="Ir al último mensaje" aria-controls="transcript" hidden>${icon("send")}</button>
             </div>
             <div id="welcome" aria-hidden="true" hidden><img src="${logo}" alt=""></div>
             <div id="compose-area" class="compose-area" hidden>
                 <p id="chat-error" role="status" hidden></p>
-                <button id="retry" class="quiet" type="button" hidden>${icon("refresh")} Reintentar turno</button>
+                <button id="retry" class="secondary" type="button" hidden>${icon("refresh")}<span>Reintentar turno</span></button>
                 <section id="composer-file-review" class="composer-file-review" aria-label="Archivos modificados" hidden>
                     <div class="composer-file-header">
                         <button id="composer-file-toggle" class="composer-file-toggle quiet" type="button" aria-controls="composer-file-body" aria-expanded="true">
@@ -1401,11 +1650,11 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     </div>
                     <div class="popup" id="command-menu" popover="manual" role="listbox" aria-label="Herramientas" data-logo="${logo}"></div>
                     <div class="composer-controls">
-                        <button id="attach" class="quiet" type="button" aria-label="Adjuntar contexto" title="Abrir las opciones para adjuntar contexto" popovertarget="attach-menu">${icon("plus")}</button>
+                        <button id="attach" class="quiet" type="button" aria-label="Adjuntar contexto" data-tooltip="Abrir las opciones para adjuntar contexto" popovertarget="attach-menu">${icon("plus")}</button>
                         <div id="attach-menu" class="popup" popover>
-                            <button id="attach-files" class="quiet popup-row" type="button" title="Seleccionar archivos para adjuntarlos al mensaje">${icon("plus")}<span>Adjuntar archivos</span></button>
-                            <button id="open-tab-context" class="quiet popup-row" type="button" title="Adjuntar el contenido de un archivo abierto en VS Code">${icon("file-link")}<span>Adjuntar archivo abierto</span></button>
-                            <button id="editor-selection" class="quiet popup-row" type="button" title="Adjuntar el texto seleccionado en el editor">${icon("edit")}<span>Adjuntar selecci&#243;n</span></button>
+                            <button id="attach-files" class="quiet popup-row" type="button" data-tooltip="Seleccionar archivos para adjuntarlos al mensaje">${icon("plus")}<span>Adjuntar archivos</span></button>
+                            <button id="open-tab-context" class="quiet popup-row" type="button" data-tooltip="Adjuntar el contenido de un archivo abierto en VS Code">${icon("file-link")}<span>Adjuntar archivo abierto</span></button>
+                            <button id="editor-selection" class="quiet popup-row" type="button" data-tooltip="Adjuntar el texto seleccionado en el editor">${icon("edit")}<span>Adjuntar selecci&#243;n</span></button>
                         </div>
                         <input id="files" type="file" multiple hidden>
                         <div id="composer-permissions"></div>
@@ -1421,7 +1670,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                                 <button id="compact-context" type="button" class="quiet">Compactar contexto</button>
                                 <button id="branch-context" type="button" class="quiet">Nuevo chat con resumen</button>
                             </div>
-                            <button id="model-picker" class="quiet" type="button" popovertarget="model-menu" title="Cambiar el modelo y el esfuerzo de razonamiento">
+                            <button id="model-picker" class="quiet" type="button" popovertarget="model-menu" data-tooltip="Cambiar el modelo y el esfuerzo de razonamiento">
                                 <span id="model-picker-name">Modelo</span>
                                 <span id="model-picker-effort" hidden></span>
                             </button>
@@ -1434,10 +1683,10 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                             </div>
                         </div>
                         <div class="composer-actions">
-                            <button id="enqueue" class="quiet composer-secondary" type="button" aria-label="Encolar" title="Enviar este mensaje cuando le toque en la cola" hidden>${icon("clock")}</button>
-                            <button id="steer" class="quiet composer-secondary" type="button" aria-label="Redirigir" title="Detener el turno activo y enviar este mensaje al terminar" hidden>${icon("send")}</button>
-                            <button id="send" class="send" type="submit" aria-label="Enviar" title="Enviar el mensaje" disabled>${icon("send")}</button>
-                            <button id="stop" class="send" type="button" aria-label="Detener turno" title="Detener la respuesta en curso" hidden>${icon("stop")}</button>
+                            <button id="enqueue" class="quiet composer-secondary" type="button" aria-label="Encolar" data-tooltip="Enviar este mensaje cuando le toque en la cola" hidden>${icon("clock")}</button>
+                            <button id="steer" class="quiet composer-secondary" type="button" aria-label="Redirigir" data-tooltip="Detener el turno activo y enviar este mensaje al terminar" hidden>${icon("send")}</button>
+                            <button id="send" class="send" type="submit" aria-label="Enviar" data-tooltip="Enviar el mensaje" disabled>${icon("send")}</button>
+                            <button id="stop" class="send" type="button" aria-label="Detener turno" data-tooltip="Detener la respuesta en curso" hidden>${icon("stop")}</button>
                         </div>
                     </div>
                 </form>
@@ -1446,7 +1695,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <p id="chat-status" class="chat-status" role="status"></p>
         <div id="standalone-permissions">
             <div id="permissions-control" hidden>
-                <button id="permissions" class="quiet" type="button" popovertarget="permissions-panel" title="Consultar o cambiar el modo de aprobaci&#243;n">${icon("shield")}<span id="permissions-label">Permisos</span>${icon("chevron")}</button>
+                <button id="permissions" class="quiet" type="button" popovertarget="permissions-panel" data-tooltip="Consultar o cambiar el modo de aprobaci&#243;n">${icon("shield")}<span id="permissions-label">Permisos</span>${icon("chevron")}</button>
                 <div id="permissions-panel" class="popup" role="group" aria-labelledby="permissions-title" popover>
                     <div class="permissions-heading">
                         <span id="permissions-title"></span>

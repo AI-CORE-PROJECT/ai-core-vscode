@@ -39,6 +39,52 @@ function handoffSummary(entry) {
 }
 
 let pendingDraft;
+let pendingProviderConversation;
+
+function canSwitchConversationProvider(id) {
+    return !!conversations.get(id)?.records.length && !busy && !submitting && !readingImages &&
+        !historyLoading && !pendingProviderConversation && !followUps.get(id)?.items.length;
+}
+
+function chooseConversationProvider(id) {
+    if (!canSwitchConversationProvider(id)) return;
+    vscode.postMessage({ type: 'choose-agent', source: id, from: conversations.get(id).provider, switchProvider: true });
+}
+
+function openWithConversationProvider(id) {
+    const entry = conversations.get(id);
+    if (entry.provider === activeProvider) {
+        openConversation(id);
+    } else if (!busy && !submitting && !readingImages && !pendingProviderConversation) {
+        pendingProviderConversation = { id, provider: entry.provider };
+        vscode.postMessage({ type: 'select', provider: entry.provider });
+    }
+}
+
+function openPendingProviderConversation(profile) {
+    const pending = pendingProviderConversation;
+    if (!pending || pending.provider !== profile.provider || profile.status === 'loading') return;
+    pendingProviderConversation = undefined;
+    const entry = conversations.get(pending.id);
+    if (!entry || (pending.switchProvider && !connected)) return;
+    if (pending.switchProvider) {
+        entry.originProvider ??= entry.provider;
+        for (const record of entry.records) {
+            if (record.role === 'assistant') record.provider ??= entry.provider;
+        }
+        entry.provider = pending.provider;
+        entry.runtimeId = crypto.randomUUID();
+        delete entry.resumeId;
+        delete entry.storedThreadId;
+        delete entry.windowUsage;
+        contextBlocks.delete(pending.id);
+        conversationPermissions.delete(pending.id);
+        const draft = drafts.get(pending.id);
+        if (draft) draft.provider = pending.provider;
+        saveHistory();
+    }
+    openConversation(pending.id);
+}
 function openPendingDraft() {
     if (!pendingDraft || pendingDraft.provider !== activeProvider || historyLoading || submitting || readingImages) return;
     const id = crypto.randomUUID();
@@ -51,29 +97,38 @@ function openPendingDraft() {
 
 function updateContext() {
     const entry = currentEntry();
+    get('switch-chat-provider').disabled = !canSwitchConversationProvider(conversation);
     const reading = contextReading(entry?.windowUsage);
     const button = get('context-picker');
     const full = !!entry && contextBlocks.has(conversation);
     const percent = full ? 100 : reading?.percent ?? 0;
     get('context-ring').setAttribute('stroke-dasharray', percent + ' ' + (100 - percent));
-    button.title = full ? uiText('Opciones de contexto · Límite alcanzado') : reading ?
+    button.dataset.tooltip = full ? uiText('Opciones de contexto · Límite alcanzado') : reading ?
         uiText('Opciones de contexto · Última medición: ') + percent + '%' :
         uiText('Opciones de contexto · Sin medición');
-    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-label', button.dataset.tooltip);
     for (const id of ['compact-context', 'branch-context', 'handoff-chat', 'worktree-chat']) {
         get(id).disabled = busy || submitting || readingImages || !entry?.records.length;
     }
 }
+function openChatWorktree(id) {
+    const entry = conversations.get(id);
+    if (!entry?.records.length || busy || submitting || readingImages) return;
+    get('chat-actions').open = false;
+    vscode.postMessage({ type: 'open-worktree', provider: entry.provider, text: handoffSummary(entry) });
+}
+
 function initContext() {
     const panel = get('context-menu');
     get('handoff-chat').onclick = () => {
         get('chat-actions').open = false;
         vscode.postMessage({ type: 'choose-agent', source: conversation });
     };
-    get('worktree-chat').onclick = () => {
+    get('switch-chat-provider').onclick = () => {
         get('chat-actions').open = false;
-        vscode.postMessage({ type: 'open-worktree', text: handoffSummary(currentEntry()) });
+        chooseConversationProvider(conversation);
     };
+    get('worktree-chat').onclick = () => openChatWorktree(conversation);
     get('branch-context').onclick = () => {
         const text = currentEntry() && contextDigest(currentEntry()).trim();
         if (!text || busy || submitting || readingImages) return;
