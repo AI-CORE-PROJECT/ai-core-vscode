@@ -67,6 +67,9 @@ in source code so the final text displays the intended characters.
 
 Preferences show icons beside the language, local history and notification labels.
 Permissions by agent use the same provider icons as the chat header.
+Conversation actions, context actions, help topics and provider options use
+Lucide icons in a fixed-width column beside their labels. The help disclosure
+arrow and the provider selection check have their own positions.
 
 Large dialogs fill the sidebar and keep a visible title and a close action.
 Only the content region scrolls. Settings uses flat sections and separators
@@ -80,8 +83,9 @@ Main headings have extra space before and after each section.
 
 
 **Cuenta** shows the provider selector, session, usage and billing in that order.
-The active provider’s card has an accent border and a checked **Activo en el chat**
-label. Previewing a different provider removes both cues until the change is saved.
+The active provider’s card uses the standard border and a checked **Activo en el chat**
+label. The account appears below the heading. The footer aligns the plan and connection
+status on the left and sign-out on the right, wrapping in narrow panels.
 The provider button in the chat header opens this tab directly. **Preferencias**
 groups general settings and per-agent permissions separately, with full-width
 selectors for the sidebar. The tabs and save controls stay visible while content scrolls.

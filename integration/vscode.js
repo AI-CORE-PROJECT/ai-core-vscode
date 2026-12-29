@@ -98,7 +98,7 @@ async function chat(provider) {
             records: [{ role: 'user', text: 'test', id: 'm', images: [photo] }] };
         send({ type: 'account-profile', provider, name: provider, status: 'connected', plan: 'plus' });
         send({ type: 'history-load', entries: [[id, entry]], persistent: true,
-            recovery: { drafts: [[id, draft]], queues: [[id, { items: [{ ...draft }] }]],
+            recovery: { drafts: [[id, draft]], queues: [[id, { paused: true, items: [{ ...draft }] }]],
                 running: { id, submission: draft, messageId: 'm', partial: 'Partial' } } });
         if (provider === 'codex') send({ type: 'provider-history', provider, entries: [] });
         check(!get('startup'), 'startup');
@@ -106,10 +106,28 @@ async function chat(provider) {
             'initial interface language');
         check(languagePreference === 'auto', 'automatic language on startup');
         send({ type: 'interface-language', language: 'es', preference: 'es' });
+        send({ type: 'account-profile', provider, name: provider, status: 'signedOut' });
+        check(input.disabled && !get('login-required').hidden, 'signed out composer');
+        send({ type: 'account-profile', provider, name: provider, status: 'connected', plan: 'plus' });
+        check(!input.disabled && get('login-required').hidden, 'signed in composer');
         const settingsDialog = get('settings');
+        function checkIconRows(container, selector, count) {
+            const rows = [...container.querySelectorAll(selector)];
+            const left = rows[0]?.querySelector('span').getBoundingClientRect().left;
+            check(rows.length === count && rows.every(row => {
+                const label = row.querySelector('span').getBoundingClientRect();
+                const icon = row.querySelector('svg:last-of-type').getBoundingClientRect();
+                return document.getElementById(row.querySelector('svg:last-of-type use').href.baseVal.slice(1)) &&
+                    Math.abs(label.left - left) < 1 && icon.width === 15 && icon.right < label.left &&
+                    Math.abs((icon.top + icon.bottom) - (label.top + label.bottom)) < 2;
+            }), 'aligned icons in ' + container.id);
+        }
         get('open-help').click();
         check(helpDialog.open && document.activeElement === helpSearch && helpDialog.clientHeight === innerHeight,
             'full sidebar help opens with search focused');
+        helpTopics.style.width = '200px';
+        checkIconRows(helpTopics, 'summary', 13);
+        helpTopics.style.removeProperty('width');
         helpSearch.value = 'redireccion';
         helpSearch.dispatchEvent(new Event('input'));
         check(helpTopics.querySelector('details[open] summary')?.textContent.includes('Cola'), 'accent insensitive help search');
@@ -126,7 +144,7 @@ async function chat(provider) {
         check(get('quota-badge-count').textContent === '42 créditos restantes' &&
             usage.querySelector('use').getAttribute('href') === '#icon-lucide-circle-gauge', 'extra credits use the regular quota indicator');
         updateQuotaBadge([{ kind: 'long', unit: 'credits', limit: 500, used: 80, usedPercent: 16 }], true, provider);
-        check(get('quota-badge-count').textContent === '420 créditos de IA restantes', 'plan credits show their remaining balance');
+        check(get('quota-badge-count').textContent === '420 créditos restantes', 'plan credits share the extra credit label');
         const topbar = get('open-help').closest('.topbar');
         topbar.style.width = '260px';
         check(get('setup').getBoundingClientRect().right <= topbar.getBoundingClientRect().right &&
@@ -135,8 +153,10 @@ async function chat(provider) {
         updateQuotaBadge([{ kind: 'short', usedPercent: 14 }, { kind: 'long', usedPercent: 26 }, wallet], true, provider);
         check(!usage.hidden && !get('quota-badge-count').hidden && get('quota-badge-count').textContent === '74% Restante' &&
             usage.querySelector('use').getAttribute('href') === '#icon-lucide-circle-gauge' &&
-            get('quota-tooltip').textContent.includes('86% libre'), 'header shows the binding quota and hover retains both windows');
+            get('quota-tooltip').textContent.includes('Usado 14% · Restante 86%'), 'header shows the binding quota and hover retains both windows');
         renderQuota({ windows: [{ kind: 'short', usedPercent: 39 }] });
+        check(get('usage-windows').querySelector('.quota-preview-value').textContent === 'Usado 39% · Restante 61%',
+            'profile uses the same quota labels as the tooltip');
         const quotaTrack = get('usage-windows').querySelector('.quota-preview-bar');
         check(quotaTrack.offsetHeight === 5 && quotaTrack.offsetWidth === quotaTrack.parentElement.clientWidth &&
             quotaTrack.firstElementChild.style.inlineSize === '61%', 'full-width remaining quota');
@@ -153,15 +173,38 @@ async function chat(provider) {
         }
         checkCardWidths();
         const accountCard = settingsBody.querySelector('.profile-summary');
+        settingsDialog.style.width = '534px';
+        const planRect = get('profile-plan').getBoundingClientRect();
+        const logoutRect = get('logout').getBoundingClientRect();
+        check(Math.abs(planRect.top + planRect.bottom - logoutRect.top - logoutRect.bottom) < 2 &&
+            logoutRect.right > accountCard.getBoundingClientRect().right - 18, 'aligned profile footer');
+        settingsDialog.style.width = '240px';
         check(!get('profile-active').hidden && accountCard.contains(get('profile-plan')) &&
             get('profile-plan').textContent === 'Plus' && get('profile-status').dataset.status === 'connected' &&
             getComputedStyle(accountCard).borderInlineStartWidth === getComputedStyle(accountCard).borderInlineEndWidth,
             'active account card with a uniform border');
         const providerSelect = get('provider');
+        if (CSS.supports('appearance', 'base-select')) {
+            checkIconRows(providerSelect, 'selectedcontent', 1);
+            check(providerSelect.querySelector('selectedcontent span').textContent === providerSelect.selectedOptions[0].textContent,
+                'selected provider displays the current label');
+            check([...providerSelect.options].every(option => option.querySelector('svg') && option.querySelector('span')),
+                'provider options retain their icon and label after rendering');
+        }
         providerSelect.value = provider === 'codex' ? 'claude' : 'codex';
         providerSelect.dispatchEvent(new Event('change', { bubbles: true }));
         check(get('profile-active').hidden && !get('account-selection-help').hidden,
             'preview is not the active provider');
+        for (const id of ['codex', 'claude', 'copilot'].filter(id => id !== provider)) {
+            providerSelect.value = id;
+            providerSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            send({ type: 'account-preview', provider: id, status: id === 'copilot' ? 'manual' : 'signedOut' });
+            const login = get('login');
+            check(!login.hidden && !login.disabled &&
+                login.textContent.trim() === 'Iniciar sesión en el navegador' &&
+                login.getBoundingClientRect().right <= accountCard.getBoundingClientRect().right,
+                'browser sign-in fits before saving ' + id);
+        }
         providerSelect.value = provider;
         providerSelect.dispatchEvent(new Event('change', { bubbles: true }));
         check(settingsDialog.open && !get('settings-account').hidden &&
@@ -275,13 +318,16 @@ async function chat(provider) {
             check(input.value === draft.text && transcript.textContent.includes('Partial'),
                 'switching keeps the draft and recovered reply');
         }
+        const chatMenu = get('chat-actions');
+        chatMenu.open = true;
+        checkIconRows(chatMenu, '.popup > button', 11);
         get('find-chat').click();
         get('chat-find-input').value = 'synthetic-no-match';
         get('chat-find-input').dispatchEvent(new Event('input'));
         for (const [language, save, permissions, placeholder, emptySearch, paused] of [
-            ['en', 'Save changes', 'Agent permissions', 'Request follow-up changes', '0 results', 'Queue recovered · Review before sending.'],
-            ['zh-CN', '保存更改', '各智能体权限', '请求进一步更改', '0 个结果', '队列已恢复 · 发送前请检查。'],
-            ['es', 'Guardar cambios', 'Permisos por agente', 'Pedir cambios de seguimiento', '0 resultados', 'Cola recuperada · Revisa antes de enviar.'],
+            ['en', 'Save changes', 'Agent permissions', 'Request follow-up changes', '0 results', 'Resume queue'],
+            ['zh-CN', '保存更改', '各智能体权限', '请求进一步更改', '0 个结果', '恢复队列'],
+            ['es', 'Guardar cambios', 'Permisos por agente', 'Pedir cambios de seguimiento', '0 resultados', 'Reanudar cola'],
         ]) {
             get('setup').click();
             const picker = get('interface-language');
@@ -295,8 +341,8 @@ async function chat(provider) {
             check(input.placeholder === placeholder && input.value === draft.text && conversation === id,
                 'translated composer keeps draft ' + language);
             check(get('chat-find-count').textContent === emptySearch, 'translated open search ' + language);
-            check(get('follow-ups').querySelector('.queue-paused')?.textContent === paused,
-                'translated queue pause reason ' + language);
+            check(get('follow-ups').querySelector('.queue-playback')?.getAttribute('aria-label') === paused,
+                'translated queue action ' + language);
         }
         get('chat-find-close').click();
         send({ type: 'interface-language', language: 'es', preference: 'auto' });
@@ -643,6 +689,7 @@ async function chat(provider) {
         updateControls();
         check(get('context-ring').getAttribute('stroke-dasharray') === '38 62', 'meter');
         get('context-picker').click();
+        checkIconRows(get('context-menu'), 'button', 2);
         get('compact-context').click();
         check(currentEntry().contextStart === 3 && !get('context-picker').hidden &&
             get('context-ring').getAttribute('stroke-dasharray') === '38 62', 'compact keeps last measurement');
@@ -705,6 +752,20 @@ async function chat(provider) {
         permissionOptions.children[modes.findIndex(([mode]) => mode === runningMode)].click();
         check(queuedMessage.permissionMode === modes[alternate][0] && selectedPermission() === runningMode,
             'queued message retains its selected permissions');
+        function checkPlayback(symbol) {
+            const button = panel.querySelector('.queue-toggle + .queue-playback');
+            const glyph = button.querySelector('svg').getBoundingClientRect();
+            const counter = panel.querySelector('.queue-toggle').getBoundingClientRect();
+            check(button.querySelector('use').getAttribute('href') === '#icon-lucide-' + symbol &&
+                get('icon-lucide-' + symbol) && glyph.width === 14 &&
+                Math.abs(glyph.top + glyph.bottom - counter.top - counter.bottom) < 2, 'aligned Lucide ' + symbol);
+            button.click();
+        }
+        checkPlayback('play');
+        check(!queue.paused && busy && panel.querySelector('.queue-toggle + .queue-playback').dataset.tooltip === 'Parar cola',
+            'resume while working');
+        checkPlayback('pause');
+        check(queue.paused && busy, 'pause keeps the active turn running');
         followUps.delete(id);
         renderFollowUps();
         const turnEvents = [];

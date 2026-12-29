@@ -175,9 +175,40 @@ function quotaBar(remaining) {
     return bar;
 }
 
+function appendQuotaUsage(container, row, now) {
+    const stale = Number.isFinite(row?.resetsAt) && row.resetsAt * 1000 <= now;
+    const remaining = row && !stale ? quotaRemaining(row) : null;
+    const value = document.createElement('span');
+    value.className = 'quota-preview-value';
+    const parts = [];
+    if (!row) parts.push(uiText('Sin datos'));
+    else if (stale) parts.push(uiText('Pendiente de actualizar'));
+    else if (row.unlimited) parts.push(uiText('Sin límite'));
+    else {
+        const counts = Number.isFinite(row.used) && Number.isFinite(row.limit);
+        const unit = !row.label && (row.unit === 'credits' || Number.isFinite(row.balance)) ? uiText(' créditos') : '';
+        const balance = Number.isFinite(row.balance) ? row.balance : counts ? Math.max(0, row.limit - row.used) : null;
+        function measure(label, amount, percent) {
+            if (amount === null && percent === null) return;
+            const share = percent === null ? '' : quotaNumber.format(percent) + '%';
+            const text = amount === null ? share : quotaNumber.format(amount) + unit + (share ? ' (' + share + ')' : '');
+            parts.push(label + ' ' + text);
+        }
+        measure(uiText('Usado'), counts ? row.used : null, quotaPercent(row));
+        measure(uiText('Restante'), balance, remaining);
+        if (!parts.length) parts.push(row.available ? uiText('Disponible') : row.available === false ? uiText('Agotado') : uiText('Sin datos'));
+    }
+    if (row?.label) parts.push(row.label);
+    value.textContent = parts.join(' · ');
+    container.append(value);
+    if (remaining !== null) container.append(quotaBar(remaining));
+}
+
 function renderQuota(data) {
     const now = Date.now();
-    const { rows, route, available, remaining } = quotaSummary(data.windows, data.recurringAllowed, now);
+    const usage = quotaSummary(data.windows, data.recurringAllowed, now);
+    const { rows, route, available } = usage;
+    const remaining = quotaBadgeRemaining(usage, data.recurringAllowed, now);
     const summary = get('usage-summary');
     const routeLabel = { short: uiText('Corta'), long: uiText('Larga'), extra: uiText('Extra') }[route];
     const availability = available === true ? uiText('S\u00cd') + (routeLabel ? uiText(' (v\u00eda ') + routeLabel + ')' : '') :
@@ -198,19 +229,7 @@ function renderQuota(data) {
         row.classList.toggle('quota-preview-low', lowQuotaWindow(quota, now));
         const label = quotaLabel(kind, title, 'h3');
         const percent = quotaPercent(quota);
-        const stale = Number.isFinite(quota?.resetsAt) && quota.resetsAt * 1000 <= now;
-        const free = quota && !stale ? quotaRemaining(quota) : null;
-        const value = document.createElement('p');
         const counts = Number.isFinite(quota?.used) && Number.isFinite(quota?.limit);
-        if (!quota) value.textContent = uiText('Sin datos');
-        else if (stale) value.textContent = uiText('Pendiente de actualizar');
-        else if (quota.unlimited) value.textContent = uiText('Sin l\u00edmite');
-        else if (counts) value.textContent = quotaNumber.format(quota.used) + ' / ' + quotaNumber.format(quota.limit) +
-            (percent === null ? '' : ' (' + quotaNumber.format(percent) + uiText('% usado)'));
-        else if (percent !== null) value.textContent = quotaNumber.format(percent) + uiText('% usado');
-        else if (Number.isFinite(quota.balance)) value.textContent = quotaNumber.format(quota.balance) + uiText(' cr\u00e9ditos de saldo');
-        else value.textContent = quota.available ? uiText('Disponible') : quota.available === false ? uiText('Agotado') : uiText('Sin datos');
-        if (quota?.label) value.textContent += ' \u00b7 ' + quota.label;
         const reset = document.createElement('p');
         reset.className = 'usage-reset';
         const cap = quota?.unlimited ? uiText('Sin l\u00edmite') : counts ? quotaNumber.format(quota.limit) :
@@ -222,13 +241,8 @@ function renderQuota(data) {
             uiText(' \u00b7 Reset: ') + resetAt + countdown;
         if (kind === 'extra' && cap === uiText('No reportado')) reset.dataset.tooltip = uiText('El proveedor no ha comunicado un tope para este saldo.');
         row.append(label);
-        if (Number.isFinite(free)) {
-            const availableText = document.createElement('span');
-            availableText.className = 'quota-preview-value';
-            availableText.textContent = quotaNumber.format(free) + uiText('% libre');
-            row.append(availableText, quotaBar(free));
-        }
-        row.append(value, reset);
+        appendQuotaUsage(row, quota, now);
+        row.append(reset);
         container.append(row);
     }
 }
@@ -247,8 +261,7 @@ function updateQuotaBadge(windows, recurringAllowed, id = appliedProvider, statu
     badge.classList.toggle('quota-alert-low', warning);
     const count = get('quota-badge-count');
     count.hidden = !credits && remaining === null;
-    count.textContent = credits ? quotaNumber.format(balance) + uiText(quota.route === 'extra' ?
-        ' créditos restantes' : ' créditos de IA restantes') :
+    count.textContent = credits ? quotaNumber.format(balance) + uiText(' créditos restantes') :
         remaining !== null ? quotaNumber.format(remaining) + uiText('% Restante') : '';
     const summary = count.textContent || uiText('Consultar uso de cuota');
     badge.firstElementChild.setAttribute('aria-label', (providerLabels.get(id) ?? id) + ' \u00b7 ' +
@@ -263,23 +276,12 @@ function updateQuotaBadge(windows, recurringAllowed, id = appliedProvider, statu
     for (const [kind, title] of quotaRows()) {
         const row = rows.get(kind);
         const stale = Number.isFinite(row?.resetsAt) && row.resetsAt * 1000 <= now;
-        const remaining = row && !stale ? quotaRemaining(row) : null;
         const line = document.createElement('div');
         line.className = 'quota-preview-row';
         line.classList.toggle('quota-preview-low', lowQuotaWindow(row, now));
 
-        const label = quotaLabel(kind, title);
-        const value = document.createElement('span');
-        value.className = 'quota-preview-value';
-        const hasBalance = Number.isFinite(row?.balance);
-        value.textContent = stale ? uiText('Pendiente de actualizar') : hasBalance ?
-            quotaNumber.format(row.balance) + uiText(' cr\u00e9ditos') : Number.isFinite(remaining) ?
-                quotaNumber.format(remaining) + uiText('% libre') : row?.unlimited ? uiText('Sin l\u00edmite') : uiText('Sin datos');
-        line.append(label, value);
-        if (Number.isFinite(remaining)) {
-            line.append(quotaBar(remaining));
-            if (hasBalance) value.textContent += ' \u00b7 ' + quotaNumber.format(remaining) + uiText('% libre');
-        }
+        line.append(quotaLabel(kind, title));
+        appendQuotaUsage(line, row, now);
         if (!stale && Number.isFinite(row?.resetsAt)) {
             const reset = document.createElement('span');
             reset.className = 'quota-preview-reset';
@@ -493,7 +495,7 @@ function renderAccount() {
     const data = accountProfiles.get(id) ?? { status: 'loading' };
     const [label, description] = statuses()[data.status] ?? statuses().error;
     for (const option of provider.options) {
-        option.textContent = providerLabels.get(option.value) + (option.value === appliedProvider ? uiText(' (activo)') : '');
+        option.querySelector('span').textContent = providerLabels.get(option.value) + (option.value === appliedProvider ? uiText(' (activo)') : '');
     }
     get('profile-provider').replaceChildren(icon('provider-' + id), providerLabels.get(id));
     const apiBilling = data.apiBilling;
@@ -1160,6 +1162,14 @@ input.addEventListener('click', event => {
 });
 
 function updateControls() {
+    if (conversation && followUps.has(conversation) && !busy && !submitting && connected) {
+        const id = conversation;
+        queueMicrotask(() => {
+            if (conversation !== id || transcriptLoad || historyLoading) return;
+            dispatchFollowUp(id);
+            if (submitting) renderFollowUps();
+        });
+    }
     renderDraftLinks();
     updateContext();
     const locked = busy || submitting;
@@ -2338,21 +2348,23 @@ function renderHistory() {
         menu.append(summary);
         const actions = document.createElement('div');
         actions.className = 'popup';
-        for (const [label, action, disabled] of [
-            [uiText('Cambiar de proveedor'), () => chooseConversationProvider(id), !canSwitchConversationProvider(id)],
-            [uiText('Renombrar'), () => requestHistoryAction('rename', id)],
-            [entry.pinned ? uiText('Desanclar') : uiText('Anclar'), () => toggleConversationFlag(id, 'pinned')],
-            [entry.archived ? uiText('Desarchivar') : uiText('Archivar'), () => toggleConversationFlag(id, 'archived')],
-            [uiText('Abrir en un worktree'), () => openChatWorktree(id), readingImages],
-            [uiText('Duplicar'), () => duplicateConversation(id)],
-            [uiText('Exportar Markdown'), () => exportMarkdown(id)],
-            [uiText('Exportar JSON'), () => exportJson(id)],
-            [uiText('Borrar'), () => requestHistoryAction('delete', id)],
+        for (const [label, iconName, action, disabled] of [
+            [uiText('Cambiar de proveedor'), 'lucide-arrow-right-left', () => chooseConversationProvider(id), !canSwitchConversationProvider(id)],
+            [uiText('Renombrar'), 'lucide-pencil', () => requestHistoryAction('rename', id)],
+            [entry.pinned ? uiText('Desanclar') : uiText('Anclar'), entry.pinned ? 'lucide-pin-off' : 'lucide-pin', () => toggleConversationFlag(id, 'pinned')],
+            [entry.archived ? uiText('Desarchivar') : uiText('Archivar'), entry.archived ? 'lucide-archive-restore' : 'lucide-archive', () => toggleConversationFlag(id, 'archived')],
+            [uiText('Abrir en un worktree'), 'lucide-git-fork', () => openChatWorktree(id), readingImages],
+            [uiText('Duplicar'), 'lucide-copy', () => duplicateConversation(id)],
+            [uiText('Exportar Markdown'), 'lucide-file-text', () => exportMarkdown(id)],
+            [uiText('Exportar JSON'), 'lucide-file-json', () => exportJson(id)],
+            [uiText('Borrar'), 'lucide-trash-2', () => requestHistoryAction('delete', id)],
         ]) {
             const control = document.createElement('button');
             control.type = 'button';
             control.className = 'quiet';
-            control.textContent = label;
+            const text = document.createElement('span');
+            text.textContent = label;
+            control.append(icon(iconName), text);
             control.disabled = busy || submitting || !!disabled;
             control.addEventListener('click', () => { menu.open = false; action(); });
             actions.append(control);
@@ -2384,8 +2396,10 @@ function renderHistory() {
     const conversationTitle = get('conversation-title');
     conversationTitle.textContent = active?.title || uiText('Nueva conversación');
     conversationTitle.dataset.tooltip = conversationTitle.textContent;
-    get('archive-chat').textContent = active?.archived ? uiText('Desarchivar') : uiText('Archivar');
-    get('pin-chat').textContent = active?.pinned ? uiText('Desanclar') : uiText('Anclar');
+    get('archive-chat').querySelector('span').textContent = active?.archived ? uiText('Desarchivar') : uiText('Archivar');
+    get('archive-chat').querySelector('use').setAttribute('href', active?.archived ? '#icon-lucide-archive-restore' : '#icon-lucide-archive');
+    get('pin-chat').querySelector('span').textContent = active?.pinned ? uiText('Desanclar') : uiText('Anclar');
+    get('pin-chat').querySelector('use').setAttribute('href', active?.pinned ? '#icon-lucide-pin-off' : '#icon-lucide-pin');
     const providerStatus = get('provider-history-status');
     providerStatus.textContent = activeProvider !== 'codex' ? '' : providerHistoryLoading
         ? uiText('Cargando historial de Codex…') : providerHistoryFailed ? uiText('No se pudo consultar el historial de Codex.') : '';
@@ -2893,7 +2907,7 @@ function submitComposer(action = 'send') {
     fileContext = [];
     drafts.delete(id);
     if (action !== 'send') {
-        const queue = followUps.get(id) ?? { items: [], paused: '' };
+        const queue = followUps.get(id) ?? { items: [], paused: false };
         followUps.set(id, queue);
         if (!queue.items.some(item => item.editing)) delete queue.collapsed;
         submission.followUp = steer ? uiText('Redirección') : uiText('Instrucción de la cola');
@@ -3468,12 +3482,6 @@ window.addEventListener('message', ({ data }) => {
                 !data.parallelWork && !pending?.items.length && turnItems.at(-1)?.role === 'assistant') {
                 offerTextQuestion(finished, turnItems.at(-1).text);
             }
-            if (pending && (data.limit || providerBlocks.has(activeProvider) || data.error || data.truncated || data.parallelWork || data.cancellationUnconfirmed || stopMode === 'manual' ||
-                (data.interrupted && stopMode !== 'steer'))) {
-                pending.paused = data.parallelWork ? 'Cola pausada · El proveedor todavía informa de subagentes activos.' :
-                    data.cancellationUnconfirmed ? 'Cola pausada · Comprueba que los comandos anteriores hayan terminado.' :
-                        'Cola pausada · Revisa el último turno antes de continuar.';
-            }
             previousSubmission = undefined;
             turnConversation = undefined;
             turnStream = undefined;
@@ -3532,6 +3540,8 @@ window.addEventListener('message', ({ data }) => {
         case 'account-profile': {
             capabilities = data.capabilities ?? {};
             connected = data.status === 'connected' || (data.provider === 'copilot' && data.status === 'manual');
+            input.disabled = !connected;
+            get('login-required').hidden = connected || data.status === 'loading';
             if (activeProvider !== data.provider) {
                 requestedModels = false;
                 requestedProviderHistory = false;

@@ -27,7 +27,7 @@ test('restoring a draft and queued attachments preserves order without replaying
     const b = session();
     b.restoreSession(a.messages[0].state);
     assert.equal(b.drafts.get('one').text, 'draft');
-    assert.ok(b.followUps.get('one').paused);
+    assert.equal(b.followUps.get('one').paused, false);
     assert.deepEqual(b.followUps.get('one').items, a.followUps.get('one').items);
     assert.equal(b.messages.length, 0);
 });
@@ -177,7 +177,7 @@ test('large pending images survive recovery while the queue stays paused', () =>
     const first = session();
     first.restoreSession();
     first.attachments = attachments;
-    first.followUps.set('one', { items: [{ text: 'Queued', attachments }] });
+    first.followUps.set('one', { paused: true, items: [{ text: 'Queued', attachments }] });
     first.flushRecovery();
     const [saved] = first.messages;
     assert.ok(recoveryWithinLimit(saved.state));

@@ -82,7 +82,7 @@ function renderFollowUps() {
     toggle.type = 'button';
     toggle.className = 'quiet queue-toggle';
     const wait = uiText('Esperan al cierre del turno y sus comandos');
-    toggle.dataset.tooltip = queue.paused ? uiText(queue.paused) : wait;
+    toggle.dataset.tooltip = queue.paused ? uiText('Reanudar cola') : wait;
     toggle.setAttribute('aria-controls', 'queue-list');
     toggle.setAttribute('aria-expanded', String(!collapsed));
     const countLabel = document.createElement('span');
@@ -93,7 +93,21 @@ function renderFollowUps() {
         renderFollowUps();
         panel.querySelector('.queue-toggle')?.focus({ preventScroll: true });
     });
-    header.append(toggle);
+    const playback = document.createElement('button');
+    playback.type = 'button';
+    playback.className = 'quiet queue-playback';
+    playback.dataset.tooltip = queue.paused ? uiText('Reanudar cola') : uiText('Parar cola');
+    playback.setAttribute('aria-label', playback.dataset.tooltip);
+    playback.append(icon(queue.paused ? 'lucide-play' : 'lucide-pause'));
+    playback.addEventListener('click', () => {
+        queue.paused = !queue.paused;
+        if (queue.paused) delete queue.items[0].awaitingStop;
+        dispatchFollowUp(id);
+        flushRecovery();
+        renderHistory();
+        panel.querySelector('.queue-playback')?.focus({ preventScroll: true });
+    });
+    header.append(toggle, playback);
     const profiles = queue.items.map(queueProfile);
     const first = profiles[0];
     const shared = !collapsed && profiles.length > 1 && !editing;
@@ -109,16 +123,10 @@ function renderFollowUps() {
         if (samePermission) common.append(queueChip('shield', first.label));
         header.append(common);
     }
-    if (queue.paused) addAction(header, uiText('Reanudar cola'), () => {
-        if (busy || submitting || !connected || queue.items.some(item => item.editing)) return;
-        queue.paused = '';
-        dispatchFollowUp(id, true);
-        renderHistory();
-    });
-    if (queue.paused) {
+    if (queue.items[0].missingAttachments) {
         const status = document.createElement('span');
-        status.className = 'queue-paused';
-        status.textContent = uiText(queue.paused);
+        status.className = 'queue-warning';
+        status.textContent = uiText('Faltan adjuntos. Copia el texto, cancela este mensaje y vuelve a adjuntar los archivos.');
         header.append(status);
     }
     content.append(header);
@@ -307,10 +315,9 @@ function renderFollowUps() {
                     addQueueIcon(actions, uiText('Enviar ahora'), () => {
                         if (!connected || submitting || stopMode || (busy && id !== turnConversation)) return;
                         moveQueuedItem(queue, item, 0);
-                        queue.paused = '';
+                        item.awaitingStop = true;
                         if (busy) {
                             item.followUp = uiText('Redirecci\u00f3n');
-                            item.awaitingStop = true;
                             requestStop('steer');
                         } else dispatchFollowUp(id);
                         renderHistory();
@@ -364,28 +371,12 @@ function addQueueIcon(actions, label, action, iconName, tooltip = label) {
     return button;
 }
 
-function dispatchFollowUp(id, confirmed = false) {
+function dispatchFollowUp(id) {
     const queue = followUps.get(id);
     const next = queue?.items[0];
-    if (!next || queue.items.some(item => item.editing) || queue.paused || busy || submitting) return;
-    const limit = sendingLimit();
-    if (limit) {
-        queue.paused = uiText('Cola pausada') + ' · ' + limit;
-        return;
-    }
-    if (next.missingAttachments) {
-        queue.paused = 'Faltan adjuntos. Copia el texto, cancela este mensaje y vuelve a adjuntar los archivos.';
-        return;
-    }
-    if (!connected) {
-        queue.paused = 'Cola pausada · Conecta el proveedor para continuar.';
-        return;
-    }
-    if (!confirmed && !next.awaitingStop && (['full', 'bypassPermissions', 'allow-all'].includes(next.permissionMode) ||
-        (next.permissionMode && next.permissionMode !== selectedPermission(id)))) {
-        queue.paused = 'Cola pausada · Revisa los permisos antes de continuar.';
-        return;
-    }
+    if (!next || busy || submitting || !connected || sendingLimit() || next.missingAttachments ||
+        (queue.paused && !next.awaitingStop) || queue.items.some(item => item.editing)) return;
+    if (conversations.get(id)?.provider !== activeProvider) return;
     next.queueTotal = queue.items.length;
     queue.items.shift();
     if (!queue.items.length) followUps.delete(id);

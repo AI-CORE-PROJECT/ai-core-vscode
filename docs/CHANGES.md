@@ -1,5 +1,23 @@
 # Changes
 
+## 0.6.8
+
+- Use the same remaining credits label for plan and extra balances in the header.
+
+- Align sign-out with the plan and connection badges in the account card.
+
+- Show matching used and remaining quota values in the header tooltip and account settings.
+
+- Add Lucide Pause and Play controls beside the queue count. Keep the chosen state across turns and restarts.
+
+- Disable the message field and show a sign-in alert when the active provider is signed out.
+
+- Use the same browser sign-in button for Codex, Claude Code, and GitHub Copilot. Start Copilot with the web flow in local VS Code.
+
+- Let the Settings tab bar use the dialog background.
+
+- Add aligned Lucide icons to conversation and context actions, help topics, and the provider selector.
+
 ## 0.6.7
 
 - Add searchable, localized help to the chat header.

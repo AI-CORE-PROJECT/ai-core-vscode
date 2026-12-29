@@ -1266,14 +1266,16 @@ function activate(context) {
                         }
                         chats.get(id)?.dispose();
                         chats.delete(id);
+                        const browserLogin = message.type === 'login';
                         const terminal = vscode.window.createTerminal({
                             name: 'AI-CORE - ' + provider.name,
                             shellPath: executableFor(id),
-                            shellArgs: args,
+                            shellArgs: browserLogin && id === 'copilot' && !vscode.env.remoteName
+                                ? [...args, '--web-flow'] : args,
                             cwd: homedir(),
                         });
                         accountTerminals.set(id, { terminal, refresh: () => refresh(id) });
-                        terminal.show();
+                        terminal.show(browserLogin);
                         if (id === 'copilot' && message.type !== 'login') {
                             void notifyProject(message.type === 'logout'
                                 ? uiText('Usa /logout en Copilot CLI para cerrar sesi\u00f3n.')
@@ -1363,6 +1365,31 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-grip" viewBox="0 0 16 16" stroke="none" fill="currentColor"><circle cx="6" cy="3" r="1.1"/><circle cx="10" cy="3" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="13" r="1.1"/><circle cx="10" cy="13" r="1.1"/></symbol>
         <symbol id="icon-ellipsis" viewBox="0 0 16 16" stroke="none" fill="currentColor"><circle cx="3" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="13" cy="8" r="1.2"/></symbol>
         <!-- lucide-static 1.96.0, see docs/LUCIDE-LICENSE.md -->
+        <symbol id="icon-lucide-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></symbol>
+        <symbol id="icon-lucide-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1" /> <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" /> <path d="M10 12h4" /></symbol>
+        <symbol id="icon-lucide-archive-restore" viewBox="0 0 24 24"><path d="M12 13v8" /> <path d="M20 8v11a2 2 0 0 1-2 2h-2" /> <path d="M4 8v11a2 2 0 0 0 2 2h2" /> <path d="m9 16 3-3 3 3" /> <rect x="2" y="3" width="20" height="5" rx="1" /></symbol>
+        <symbol id="icon-lucide-arrow-right-left" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4" /> <path d="M20 7H4" /> <path d="m8 21-4-4 4-4" /> <path d="M4 17h16" /></symbol>
+        <symbol id="icon-lucide-bot" viewBox="0 0 24 24"><path d="M12 8V4H8" /> <rect width="16" height="12" x="4" y="8" rx="2" /> <path d="M2 14h2" /> <path d="M20 14h2" /> <path d="M15 13v2" /> <path d="M9 13v2" /></symbol>
+        <symbol id="icon-lucide-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+        <symbol id="icon-lucide-diff" viewBox="0 0 24 24"><path d="M12 3v14" /> <path d="M5 10h14" /> <path d="M5 21h14" /></symbol>
+        <symbol id="icon-lucide-file-json" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 12a1 1 0 0 0-1 1v1a1 1 0 0 1-1 1 1 1 0 0 1 1 1v1a1 1 0 0 0 1 1" /> <path d="M14 18a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1 1 1 0 0 1-1-1v-1a1 1 0 0 0-1-1" /></symbol>
+        <symbol id="icon-lucide-git-fork" viewBox="0 0 24 24"><circle cx="12" cy="18" r="3" /> <circle cx="6" cy="6" r="3" /> <circle cx="18" cy="6" r="3" /> <path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9" /> <path d="M12 12v3" /></symbol>
+        <symbol id="icon-lucide-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /> <path d="M12 7v5l4 2" /></symbol>
+        <symbol id="icon-lucide-languages" viewBox="0 0 24 24"><path d="m5 8 6 6" /> <path d="m4 14 6-6 2-3" /> <path d="M2 5h12" /> <path d="M7 2h1" /> <path d="m22 22-5-10-5 10" /> <path d="M14 18h6" /></symbol>
+        <symbol id="icon-lucide-link" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13" /> <path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11" /> <path d="m9 15 6-6" /></symbol>
+        <symbol id="icon-lucide-list-ordered" viewBox="0 0 24 24"><path d="M11 5h10" /> <path d="M11 12h10" /> <path d="M11 19h10" /> <path d="M4 4h1v5" /> <path d="M4 9h2" /> <path d="M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02" /></symbol>
+        <symbol id="icon-lucide-message-square-plus" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /> <path d="M12 8v6" /> <path d="M9 11h6" /></symbol>
+        <symbol id="icon-lucide-minimize-2" viewBox="0 0 24 24"><path d="m14 10 7-7" /> <path d="M20 10h-6V4" /> <path d="m3 21 7-7" /> <path d="M4 14h6v6" /></symbol>
+        <symbol id="icon-lucide-pen-line" viewBox="0 0 24 24"><path d="M13 21h8" /> <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /></symbol>
+        <symbol id="icon-lucide-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /></symbol>
+        <symbol id="icon-lucide-pin-off" viewBox="0 0 24 24"><path d="M12 17v5" /> <path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" /> <path d="m2 2 20 20" /> <path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11" /></symbol>
+        <symbol id="icon-lucide-plug" viewBox="0 0 24 24"><path d="M12 22v-5" /> <path d="M15 8V2" /> <path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z" /> <path d="M9 8V2" /></symbol>
+        <symbol id="icon-lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol>
+        <symbol id="icon-lucide-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /> <path d="m9 12 2 2 4-4" /></symbol>
+        <symbol id="icon-lucide-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></symbol>
+        <symbol id="icon-lucide-square-terminal" viewBox="0 0 24 24"><path d="m7 11 2-2-2-2" /> <path d="M11 13h4" /> <rect width="18" height="18" x="3" y="3" rx="2" ry="2" /></symbol>
+        <symbol id="icon-lucide-terminal" viewBox="0 0 24 24"><path d="M12 19h8" /> <path d="m4 17 6-6-6-6" /></symbol>
+        <symbol id="icon-lucide-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol>
         <symbol id="icon-lucide-circle-gauge" viewBox="0 0 24 24"><path d="M15.6 2.7a10 10 0 1 0 5.7 5.7" /><circle cx="12" cy="12" r="2" /><path d="M13.4 10.6 19 5" /></symbol>
         <symbol id="icon-lucide-git-branch" viewBox="0 0 24 24"><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></symbol>
         <symbol id="icon-lucide-tag" viewBox="0 0 24 24"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z" /><circle cx="7.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
@@ -1380,6 +1407,8 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-lucide-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2" /></symbol>
         <symbol id="icon-lucide-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z" /></symbol>
         <symbol id="icon-lucide-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></symbol>
+        <symbol id="icon-lucide-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
+        <symbol id="icon-lucide-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1" /> <rect x="5" y="3" width="5" height="18" rx="1" /></symbol>
         <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
         <symbol id="icon-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
         <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
@@ -1425,56 +1454,56 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <div id="help-topics" class="sidebar-dialog-body">
             <p id="help-empty" role="status" hidden>Sin resultados. Prueba con otra palabra.</p>
             <details>
-                <summary>Primeros pasos y conexión</summary>
+                <summary>${icon("chevron")}${icon("lucide-plug")}<span>Primeros pasos y conexión</span></summary>
                 <p>Abre una carpeta de confianza en VS Code. Pulsa el nombre del proveedor o el engranaje, entra en Cuenta y elige Codex, Claude Code o GitHub Copilot. Instala su CLI si falta, inicia sesión y guarda los cambios. Pulsa Nueva conversación para empezar.</p>
             </details>
             <details>
-                <summary>Escribir, enviar y adjuntar</summary>
+                <summary>${icon("chevron")}${icon("lucide-pen-line")}<span>Escribir, enviar y adjuntar</span></summary>
                 <p>Enter envía y Mayús + Enter añade una línea. Con + puedes adjuntar la selección del editor, una pestaña abierta o archivos. Admite hasta tres textos de 32 KB y cuatro imágenes de 5 MB si el modelo permite imágenes. También puedes pegar o arrastrar imágenes.</p>
             </details>
             <details>
-                <summary>Agentes, skills y comandos /</summary>
+                <summary>${icon("chevron")}${icon("lucide-square-terminal")}<span>Agentes, skills y comandos /</span></summary>
                 <p>Escribe / al principio o después de un espacio para buscar herramientas de AI-CORE o personales. Usa las flechas y Enter o Tab para insertar el comando. Esc cierra la lista. Recarga la ventana de VS Code tras añadir herramientas.</p>
             </details>
             <details>
-                <summary>Modelo, esfuerzo y contexto</summary>
+                <summary>${icon("chevron")}${icon("lucide-sliders-horizontal")}<span>Modelo, esfuerzo y contexto</span></summary>
                 <p>Pulsa el modelo bajo el mensaje para elegir entre las opciones del proveedor. El esfuerzo regula cuánto razonamiento solicita el turno. El círculo de contexto muestra el uso de la conversación. Compactar contexto inicia una sesión con un resumen editable y conserva el historial. Nuevo chat con resumen prepara un borrador aparte.</p>
             </details>
             <details>
-                <summary>Permisos y aprobaciones</summary>
+                <summary>${icon("chevron")}${icon("lucide-shield-check")}<span>Permisos y aprobaciones</span></summary>
                 <p>Elige el modo junto a los adjuntos. Manual pide confirmación para las acciones que controla el proveedor. Los modos automáticos delegan parte de la revisión. El acceso completo permite más acciones sin preguntar. En Ajustes → Preferencias defines el valor inicial por agente. Puedes cambiarlo mientras trabaja para los siguientes mensajes.</p>
             </details>
             <details>
-                <summary>Cola, redirección y parada</summary>
-                <p>Durante un turno, pon hasta ocho instrucciones en cola o usa Redirigir para solicitar la parada y dar prioridad a otra. Cada mensaje conserva sus permisos. Arrastra para reordenar, edita o cancela desde su menú. Enviar ahora lo coloca primero. Si la cola se pausa, revisa el último turno y los permisos antes de reanudarla.</p>
+                <summary>${icon("chevron")}${icon("lucide-list-ordered")}<span>Cola, redirección y parada</span></summary>
+                <p>Durante un turno, pon hasta ocho instrucciones en cola o usa Redirigir para solicitar la parada y dar prioridad a otra. Cada mensaje conserva sus permisos. Arrastra para reordenar, edita o cancela desde su menú. Enviar ahora lo coloca primero. Usa Parar cola o Reanudar cola junto al contador. El turno activo continúa.</p>
             </details>
             <details>
-                <summary>Actividad, preguntas y errores</summary>
+                <summary>${icon("chevron")}${icon("lucide-activity")}<span>Actividad, preguntas y errores</span></summary>
                 <p>Despliega Trabajando o Completado para revisar comandos, resultados y fallos. Las preguntas aparecen sobre el mensaje. Elige una respuesta o escribe la tuya si está disponible. Antes de aprobar, revisa la acción y su alcance. Puedes rechazarla o pulsar M en la tarjeta para proponer un ajuste.</p>
             </details>
             <details>
-                <summary>Enlaces, código e imágenes</summary>
+                <summary>${icon("chevron")}${icon("lucide-link")}<span>Enlaces, código e imágenes</span></summary>
                 <p>Pasa el cursor por un enlace para ver su destino. En el borrador, usa Ctrl + clic o Cmd + clic para abrirlo. Los archivos verificados se abren en VS Code. Puedes copiar código, guardar parches compatibles, cargar imágenes externas y ampliar imágenes con un clic.</p>
             </details>
             <details>
-                <summary>Archivos modificados y diferencias</summary>
+                <summary>${icon("chevron")}${icon("lucide-diff")}<span>Archivos modificados y diferencias</span></summary>
                 <p>Abre la lista de cambios sobre el mensaje para revisar archivos seguidos por Git al iniciar el turno. Ver cambios compara con HEAD y puede incluir ediciones previas. En turnos anteriores se usan capturas guardadas. Si hay una captura válida, puedes revertir un archivo y rehacer el cambio.</p>
             </details>
             <details>
-                <summary>Historial, búsqueda y exportación</summary>
+                <summary>${icon("chevron")}${icon("lucide-history")}<span>Historial, búsqueda y exportación</span></summary>
                 <p>Vuelve al inicio para buscar chats del proyecto o de otros espacios y filtrar por fecha. Usa el menú del chat para renombrar, fijar, duplicar, archivar o eliminar. En una conversación, abre ⋯ para buscar texto o exportar a Markdown o JSON. Editar en una rama y Regenerar crean alternativas.</p>
             </details>
             <details>
-                <summary>Cambiar de proveedor o de espacio</summary>
+                <summary>${icon("chevron")}${icon("lucide-arrow-right-left")}<span>Cambiar de proveedor o de espacio</span></summary>
                 <p>Al terminar el turno y vaciar la cola, abre ⋯. Cambiar de proveedor mantiene el chat. Continuar con otro agente prepara un resumen para revisar y enviar. Abrir en un worktree crea una rama y una carpeta desde HEAD en otra ventana. Los cambios sin confirmar quedan en la carpeta original.</p>
             </details>
             <details>
-                <summary>Cuota, créditos y límites</summary>
-                <p>El indicador superior muestra el porcentaje disponible más bajo de los periodos vigentes o el saldo de créditos. Pasa el cursor para ver cada periodo y su renovación. En Ajustes → Cuenta puedes consultar el plan. Si agotas la cuota, la cola se pausa. Si llenas el contexto, compacta la conversación.</p>
+                <summary>${icon("chevron")}${icon("lucide-circle-gauge")}<span>Cuota, créditos y límites</span></summary>
+                <p>El indicador superior muestra el porcentaje disponible más bajo de los periodos vigentes o el saldo de créditos. Pasa el cursor para ver cada periodo y su renovación. En Ajustes → Cuenta puedes consultar el plan. Si agotas la cuota, la cola espera a que vuelva a estar disponible. Si llenas el contexto, compacta la conversación.</p>
             </details>
             <details>
-                <summary>Idioma, avisos y recuperación</summary>
-                <p>En Ajustes → Preferencias elige idioma, avisos de Windows y guardado local. Guarda los cambios. El historial local permite recuperar borradores y colas pausadas. Si el envío tarda cinco segundos, Reintentar solicita cancelar el intento pendiente. Si perdiste la conexión durante una tarea, comprueba su resultado antes de repetirla.</p>
+                <summary>${icon("chevron")}${icon("lucide-languages")}<span>Idioma, avisos y recuperación</span></summary>
+                <p>En Ajustes → Preferencias elige idioma, avisos de Windows y guardado local. Guarda los cambios. El historial local permite recuperar borradores y colas. Si el envío tarda cinco segundos, Reintentar solicita cancelar el intento pendiente. Si perdiste la conexión durante una tarea, comprueba su resultado antes de repetirla.</p>
             </details>
         </div>
     </dialog>
@@ -1496,9 +1525,10 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <section class="settings-section settings-provider" aria-labelledby="provider-title">
                     <h2 id="provider-title"><label for="provider">Proveedor</label></h2>
                     <select id="provider">
-                        <option value="codex">Codex</option>
-                        <option value="claude">Claude Code</option>
-                        <option value="copilot">GitHub Copilot</option>
+                        <button type="button"><selectedcontent></selectedcontent></button>
+                        <option value="codex">${icon("lucide-terminal")}<span>Codex</span></option>
+                        <option value="claude">${icon("lucide-sparkles")}<span>Claude Code</span></option>
+                        <option value="copilot">${icon("lucide-bot")}<span>GitHub Copilot</span></option>
                     </select>
                     <p id="account-selection-help" class="settings-help" hidden>Guarda los cambios para usar este proveedor en el chat.</p>
                 </section>
@@ -1512,12 +1542,12 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     <div class="profile-badges">
                         <span id="profile-plan" hidden></span>
                         <span id="profile-status" role="status"></span>
+                        <button id="logout" class="quiet popup-row" type="button" hidden>${icon("logout")}Cerrar sesi&#243;n</button>
                     </div>
                     <p id="profile-description" hidden></p>
                     <div class="profile-actions">
-                        <button id="login" class="quiet popup-row" type="button">${icon("login")}Iniciar sesi&#243;n</button>
+                        <button id="login" class="quiet popup-row" type="button" hidden>${icon("login")}<span>Iniciar sesi&#243;n en el navegador</span></button>
                         <button id="account-cli" class="quiet popup-row" type="button" hidden>${icon("terminal")}Ver o cambiar cuenta en Copilot CLI</button>
-                        <button id="logout" class="quiet popup-row" type="button" hidden>${icon("logout")}Cerrar sesi&#243;n</button>
                     </div>
                 </section>
                 <section class="settings-section settings-quota" aria-labelledby="usage-title">
@@ -1681,17 +1711,17 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <details id="chat-actions">
                     <summary class="quiet" aria-label="Acciones de la conversaci&#243;n" data-tooltip="Acciones de la conversación">${icon("ellipsis")}</summary>
                     <div class="popup chat-actions">
-                        <button class="quiet" id="find-chat" type="button">${icon("search")} Buscar en este chat</button>
-                        <button class="quiet" id="switch-chat-provider" type="button">Cambiar de proveedor</button>
-                        <button class="quiet" id="handoff-chat" type="button">Continuar con otro agente</button>
-                        <button class="quiet" id="worktree-chat" type="button">Abrir en un worktree</button>
-                        <button class="quiet" id="rename-chat" type="button">Renombrar</button>
-                        <button class="quiet" id="pin-chat" type="button">Anclar</button>
-                        <button class="quiet" id="archive-chat" type="button">Archivar</button>
-                        <button class="quiet" id="duplicate-chat" type="button">Duplicar</button>
-                        <button class="quiet" id="export-chat" type="button">Exportar Markdown</button>
-                        <button class="quiet" id="export-json" type="button">Exportar JSON</button>
-                        <button class="quiet" id="delete-chat" type="button">Borrar del historial</button>
+                        <button class="quiet" id="find-chat" type="button">${icon("lucide-search")}<span>Buscar en este chat</span></button>
+                        <button class="quiet" id="switch-chat-provider" type="button">${icon("lucide-arrow-right-left")}<span>Cambiar de proveedor</span></button>
+                        <button class="quiet" id="handoff-chat" type="button">${icon("lucide-bot")}<span>Continuar con otro agente</span></button>
+                        <button class="quiet" id="worktree-chat" type="button">${icon("lucide-git-fork")}<span>Abrir en un worktree</span></button>
+                        <button class="quiet" id="rename-chat" type="button">${icon("lucide-pencil")}<span>Renombrar</span></button>
+                        <button class="quiet" id="pin-chat" type="button">${icon("lucide-pin")}<span>Anclar</span></button>
+                        <button class="quiet" id="archive-chat" type="button">${icon("lucide-archive")}<span>Archivar</span></button>
+                        <button class="quiet" id="duplicate-chat" type="button">${icon("lucide-copy")}<span>Duplicar</span></button>
+                        <button class="quiet" id="export-chat" type="button">${icon("lucide-file-text")}<span>Exportar Markdown</span></button>
+                        <button class="quiet" id="export-json" type="button">${icon("lucide-file-json")}<span>Exportar JSON</span></button>
+                        <button class="quiet" id="delete-chat" type="button">${icon("lucide-trash-2")}<span>Borrar del historial</span></button>
                     </div>
                 </details>
             </div>
@@ -1712,6 +1742,10 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             </div>
             <div id="welcome" aria-hidden="true" hidden><img src="${logo}" alt=""></div>
             <div id="compose-area" class="compose-area" hidden>
+                <div id="login-required" class="composer-notice" role="alert" hidden>
+                    ${icon("lucide-triangle-alert")}
+                    <div class="notice-copy">Para poder enviar mensajes necesitas tener una sesión iniciada con un proveedor.</div>
+                </div>
                 <div id="chat-error" class="composer-notice" hidden>
                     ${icon("lucide-triangle-alert")}
                     <div class="notice-copy" role="status"><strong id="chat-error-title">Aviso</strong><div id="chat-error-text" class="notice-description"></div></div>
@@ -1769,8 +1803,8 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                             </button>
                             <div id="context-menu" class="popup" popover>
                                 <strong>Contexto</strong>
-                                <button id="compact-context" type="button" class="quiet">Compactar contexto</button>
-                                <button id="branch-context" type="button" class="quiet">Nuevo chat con resumen</button>
+                                <button id="compact-context" type="button" class="quiet">${icon("lucide-minimize-2")}<span>Compactar contexto</span></button>
+                                <button id="branch-context" type="button" class="quiet">${icon("lucide-message-square-plus")}<span>Nuevo chat con resumen</span></button>
                             </div>
                             <button id="model-picker" class="quiet" type="button" popovertarget="model-menu" data-tooltip="Cambiar el modelo y el esfuerzo de razonamiento">
                                 <span id="model-picker-name">Modelo</span>

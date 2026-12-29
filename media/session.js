@@ -42,7 +42,7 @@ function restoreSession(state) {
             delete item.awaitingStop;
             // Restore an unfinished inline edit in place; never send it implicitly.
         }
-        queue.paused = 'Cola recuperada · Revisa antes de enviar.';
+        queue.paused = queue.paused === true;
         followUps.set(id, queue);
     }
     const running = state.running;
@@ -58,8 +58,7 @@ function restoreSession(state) {
         if (!drafts.has(id)) drafts.set(id, { ...submission, provider });
         else {
             const queue = followUps.get(id) ?? { items: [] };
-            queue.items.unshift(submission);
-            queue.paused = 'Verifica si se envió el mensaje antes de continuar.';
+            queue.items.unshift({ ...submission, editing: { text: submission.text } });
             followUps.set(id, queue);
         }
     }

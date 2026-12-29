@@ -28,7 +28,9 @@ Open **Ajustes → Preferencias → General → Idioma de la interfaz**, choose 
 
 In the AI-CORE sidebar, open **Ajustes** from the gear or the provider name in the header. Under **Cuenta**, choose Codex, Claude Code or GitHub Copilot to view that provider's account and available quota. **Activo en el chat** identifies the provider currently used by the sidebar. Use **Guardar cambios** to switch the chat to the selected provider.
 
-You can sign in or sign out of the selected account before saving the provider selection. Session actions open the provider CLI in a terminal. For Copilot, **Cerrar sesión** opens the CLI so you can run `/logout`. Closing the terminal refreshes that provider's account.
+When the active provider is signed out, the message field is disabled and the chat prompts you to sign in.
+
+You can sign in or sign out of the selected account before saving the provider selection. Choose Codex, Claude Code, or GitHub Copilot and click **Iniciar sesión en el navegador**. The provider CLI starts authentication. If the browser does not open automatically, follow the instructions in the VS Code terminal. Closing the terminal refreshes that provider's account. For Copilot, **Cerrar sesión** opens the CLI so you can run `/logout`.
 
 | Provider           | Account and runtime                                                                                     | Model and permission controls                                                               |
 | ------------------ | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -70,7 +72,7 @@ The Codex selectors display the default model and reasoning effort when the App 
 - The notification link contains a random identifier. AI-CORE keeps up to 64 destinations per workspace and saves them across sessions only when local history is enabled. The original conversation must still be available.
 - While a turn streams, keep drafting in the composer. Press **Enter** or select **Encolar** to add the message to the current conversation's queue. Queued instructions run one at a time after the preceding turn closes. Change the model or reasoning effort while a turn is running to use that choice on the next message you add to the queue. Each queued message retains its selection. The queue holds up to eight messages and stays in the sidebar session.
 - Use **Subir**, **Bajar**, **Editar** or **Cancelar** on a pending message. Editing changes its text and keeps its attachments. **Redirigir** puts the new instruction first and requests cancellation of the active turn. AI-CORE waits for the provider to close that turn before starting the next one.
-- After a manual stop, a failed turn or an unconfirmed cancellation, AI-CORE keeps the queue paused. Review the last turn and select **Reanudar cola** when it is safe to continue. Claude Code stops its CLI process and requires this confirmation after cancellation. A queued or redirected instruction starts a new turn with a transition in **Actividad del turno**.
+- Use **Parar cola** beside the queue count to hold upcoming messages while the active turn continues. Select **Reanudar cola** to resume automatic sending. A queued or redirected instruction starts a new turn with a transition in **Actividad del turno**.
 - At the end of a turn, the transcript follows the latest result when you are already near the bottom. If the conversation finished in the background, it opens at the latest result.
 - Open **+** to attach files or the editor selection. You can also paste images and drop supported files onto the composer. When the provider identifies a text-only model, image attachments are unavailable for that model. Remove previews before sending as needed.
 - Under **+**, choose **Añadir archivo de una pestaña abierta** to select a text file from any editor group. The attachment captures the editor contents, including unsaved edits, and counts toward the three-item text context limit.
@@ -115,7 +117,7 @@ The sidebar opens on the project and global conversation lists. The transcript s
 
 Use the back button or **Alt+Left** to return to the list. The history keeps its filters and scroll position. A response keeps running in its original thread, where you can reopen it to see progress. The history card for the active turn shows **Detener**. If filters hide that card, the action is available below the search filters. The sidebar accepts one generation at a time.
 
-Select a photo in a message to open it at a larger size. Local history saves photos sent in AI-CORE along with the transcript, drafts and pending messages. Transcript positions last for the sidebar session. After a restart, review the paused queue before selecting **Reanudar cola**. An unsent draft from a new thread appears under **Borradores sin enviar**. Use a conversation's menu to rename, pin, archive, duplicate, export to Markdown or JSON, or delete it after confirmation. The history card menu offers provider switching, rename, pin, archive, duplicate, worktree creation, Markdown and JSON export, and deletion with confirmation.  Each card shows a two-line plain-text preview, a relative date with the exact timestamp on hover, and any queue or activity state. The list shows its result count. Use **Esc** or the clear button to reset the search.
+Select a photo in a message to open it at a larger size. Local history saves photos sent in AI-CORE along with the transcript, drafts and pending messages. Transcript positions last for the sidebar session. When you reopen a conversation, its queue keeps the pause setting you chose. An unsent draft from a new thread appears under **Borradores sin enviar**. Use a conversation's menu to rename, pin, archive, duplicate, export to Markdown or JSON, or delete it after confirmation. The history card menu offers provider switching, rename, pin, archive, duplicate, worktree creation, Markdown and JSON export, and deletion with confirmation.  Each card shows a two-line plain-text preview, a relative date with the exact timestamp on hover, and any queue or activity state. The list shows its result count. Use **Esc** or the clear button to reset the search.
 
 AI-CORE loads saved conversations for the selected provider when the sidebar opens. **Guardar historial local** is enabled by default for a workspace without a saved preference. Change it in **Ajustes** and select **Guardar cambios**.
 
@@ -140,7 +142,7 @@ periods. Codex reports usage in its primary and secondary rate-limit windows.
 Claude Code reports utilization in five-hour and seven-day windows. Copilot
 reports its premium or chat quota as a percentage or as used requests and an
 entitlement. Hover over or focus the badge to see the quota breakdown and reported
-reset times. Its color warns when quota is low or exhausted.
+reset times. Both the tooltip and the account panel show **Usado** and **Restante** for each measured period. The bar represents the remaining share. Its color warns when quota is low or exhausted.
 
 Codex and Claude Code update the badge when their session reports quota changes.
 Codex and Copilot also refresh after a turn and every 30 seconds while the sidebar
@@ -179,13 +181,13 @@ The chat automatically brings a pending question or approval request into view w
 
 The interaction card sits above the composer. It keeps the transcript and draft available, shows the current request and counts any requests waiting behind it. Approval details include the command or affected paths when supplied. The card reports reversibility as unconfirmed unless it can be verified.
 
-Use **Tab** to focus an action and **Enter** to activate it. With focus inside an approval card, **M** opens the inline plan adjustment and **Esc** rejects. Submitting an adjustment stops the active turn and queues the instruction for the next turn. If cancellation cannot be confirmed, review the paused queue before continuing.
+Use **Tab** to focus an action and **Enter** to activate it. With focus inside an approval card, **M** opens the inline plan adjustment and **Esc** rejects. Submitting an adjustment stops the active turn and queues the instruction for the next turn.
 
 Agents should continue routine reads, isolated checks and small decisions covered by the conversation. Ask for input when a consequential choice, an action with side effects or a material departure from the agreed plan needs a decision. Present related choices together when the provider supports it. Each provider permission request is resolved separately within its original scope.
 
 Structured Codex questions and Claude Code **AskUserQuestion** requests appear one at a time. Select an option or enter a custom answer when offered. Use **Atrás** to review previous answers and **Responder** to submit. **Cancelar** dismisses the request without approving it. Questions in ordinary prose still use the chat composer. Copilot displays permission requests exposed through ACP.
 
-A compact banner above the composer distinguishes exhausted quota, temporary rate limits, a full context window and truncated output. It displays the provider's reported reset in local time when available. Confirmed quota exhaustion pauses sending, retries and queued messages for that provider. Drafts remain editable. **Actualizar** checks the account without sending a prompt. **Créditos y uso** opens the provider's usage page. **Cambiar proveedor** opens account settings. Review queued messages before resuming after a failed turn.
+A compact banner above the composer distinguishes exhausted quota, temporary rate limits, a full context window and truncated output. It displays the provider's reported reset in local time when available. Confirmed quota exhaustion pauses sending, retries and queued messages for that provider. Drafts remain editable. **Actualizar** checks the account without sending a prompt. **Créditos y uso** opens the provider's usage page. **Cambiar proveedor** opens account settings.
 
 Each command inspector can copy the invocation separately from the captured
 output. If the output exceeds the capture limit, the disclosure identifies it
@@ -232,7 +234,7 @@ The turn header shows the outcome and duration. It includes a file count when ch
 
 The AI-CORE view badge counts unread conversations and identifies pending approvals in its tooltip. Enable `aiCore.turnStatusInTitle` in VS Code to show the status next to the view title.
 
-Ordinary queued messages run automatically. Full access or changed permissions pause the queue for review. Check the permissions and choose **Reanudar cola** to continue.
+Queued messages run automatically with the permissions chosen for each message.
 
 ## Context and recovery
 
@@ -249,8 +251,7 @@ available context. Previews show up to two lines and can be expanded on demand.
 Drag the grip or use **Subir**, **Bajar** or **Alt** with an arrow key to reorder.
 With two or more messages, the queue defaults to collapsed. Use the header to open or close it. Adding a message reapplies the default unless an inline edit is in progress. **Enviar ahora** moves
 the selected message to the front and requests that the active turn stop, if
-needed. The next request waits for the current turn to close. Unsafe or
-unconfirmed interruptions keep the queue paused. Inline edits stay in place,
+needed. The next request waits for the current turn to close. Inline edits stay in place,
 and **Enter** inserts a new line. Use **Guardar** or **Ctrl+Enter** (**Cmd+Enter** on macOS) to save. **Cancelar** or **Esc** discards the edit and keeps the original message. Outside the editor, **Cancelar** in the message menu removes it from the queue and offers **Deshacer** for six seconds.
 
 The file review also includes filesystem changes observed in the open workspace
