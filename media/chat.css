@@ -893,9 +893,17 @@ textarea { margin: 0; resize: vertical; min-height: 42px; max-height: 28vh; bord
 .queue-toggle .ui-icon:last-child { color: var(--text-secondary); }
 .queue-toggle[aria-expanded="false"] .ui-icon:last-child { transform: rotate(-90deg); }
 .queue-overflow, .queue-undo { color: var(--text-secondary); font-size: .88em; }
-.queue-playback { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; }
+.queue-playback {
+    order: 1;
+    margin-inline-start: auto;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+}
 .queue-playback .ui-icon { width: 14px; height: 14px; }
-.queue-warning { width: 100%; font-size: .9em; color: var(--vscode-editorWarning-foreground, var(--text-secondary)); }
+.queue-warning { order: 2; width: 100%; font-size: .9em; color: var(--vscode-editorWarning-foreground, var(--text-secondary)); }
 .queue-overflow { padding: 2px 5px 0; }
 #queue-list {
     margin: 3px 0 0;
@@ -961,7 +969,7 @@ textarea { margin: 0; resize: vertical; min-height: 42px; max-height: 28vh; bord
     gap: 3px 10px;
 }
 .queue-context { grid-column: 1 / -1; margin-top: 3px; }
-.queue-shared { margin-inline-start: auto; padding: 0 4px; }
+.queue-shared { padding: 0 4px; }
 .queue-edit-actions { grid-column: 1 / -1; justify-content: flex-end; gap: 6px; }
 .queue-chip {
     display: inline-flex;

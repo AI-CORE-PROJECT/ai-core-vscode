@@ -1,5 +1,9 @@
 # Changes
 
+## 0.6.10
+
+- Align the pause and resume button with the right edge of the queue header.
+
 ## 0.6.9
 
 - Recall previous messages from the current chat with Up and Down in the composer and recover the original draft.
