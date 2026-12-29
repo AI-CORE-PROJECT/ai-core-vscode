@@ -135,7 +135,11 @@ body.starting #chat-layout { visibility: hidden; }
 #active-provider .ui-icon { flex: none; width: 15px; height: 15px; }
 #active-provider-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .toolbar, .composer-controls, .model-controls { display: flex; align-items: center; gap: 4px; }
-.toolbar { flex: none; flex-wrap: nowrap; white-space: nowrap; }
+.toolbar { min-width: 0; flex-wrap: nowrap; white-space: nowrap; }
+.toolbar button { flex: none; }
+.toolbar :is(#history-save-status, #quota-badge-count) { overflow: hidden; text-overflow: ellipsis; }
+.toolbar .quota-alert { min-width: 0; flex-shrink: 1; }
+.toolbar .quota-alert-icon { max-width: 100%; }
 #history-save-status { color: var(--vscode-descriptionForeground); font-size: 11px; }
 #history-save-status[data-error="true"] { color: var(--vscode-errorForeground); }
 #global-history-search { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; }
@@ -1087,6 +1091,10 @@ textarea { margin: 0; resize: vertical; min-height: 42px; max-height: 28vh; bord
     white-space: nowrap;
     text-overflow: ellipsis;
 }
+.turn-activity.activity-live > summary { width: 100%; }
+.activity-live > summary > .activity-chevron { margin-inline-start: auto; }
+.activity-success { display: inline-flex; align-items: center; gap: 5px; }
+.activity-success > .ui-icon { flex: none; }
 .activity-chevron { transform: rotate(-90deg); }
 .turn-activity[open] > summary .activity-chevron { transform: none; }
 .turn-activity > div { padding-inline-start: 8px; }
@@ -1339,6 +1347,13 @@ button.activity-copy:has(.ui-icon) {
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
 }
+#help-dialog[open] { grid-template-rows: auto auto minmax(0, 1fr); }
+#help-search { margin: 14px; min-width: 0; width: auto; padding: 8px; }
+#help-topics { padding: 0 14px 18px; }
+#help-topics details { border-bottom: 1px solid var(--border-subtle); }
+#help-topics summary { padding: 12px 4px; cursor: pointer; font-weight: 600; }
+#help-topics summary:hover { background: var(--vscode-list-hoverBackground); }
+#help-topics p { margin: 0 4px 14px; line-height: 1.6; overflow-wrap: anywhere; }
 #settings[open] { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 #history-date-dialog[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
 .sidebar-dialog-header, .sidebar-dialog-footer {
@@ -1469,23 +1484,11 @@ button.activity-copy:has(.ui-icon) {
     gap: 4px;
     min-height: 24px;
     padding: 2px 6px;
-    border-radius: 999px;
-    border: 1px solid var(--border-subtle);
-    background: color-mix(in srgb, currentColor 7%, transparent);
-    color: var(--text-secondary);
-    font-size: .85em;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
-.quota-alert-icon .ui-icon { flex: none; width: 13px; height: 13px; }
-.quota-alert:where(:not(.quota-credits)) .quota-alert-icon {
-    border: 0;
-    background: transparent;
-    font-size: inherit;
-    color: inherit;
-}
-.quota-alert:not(.quota-credits) .quota-alert-icon .ui-icon { width: 16px; height: 16px; }
+.quota-alert-icon .ui-icon { flex: none; width: 16px; height: 16px; }
 .quota-alert-low .quota-alert-icon { color: var(--vscode-errorForeground, #c62828); }
 .quota-alert-icon:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .quota-preview-reset { flex-basis: 100%; font-size: .9em; color: var(--text-secondary); }

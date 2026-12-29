@@ -17,6 +17,30 @@ function icon(name) {
     return svg;
 }
 const setup = get('setup');
+const helpDialog = get('help-dialog');
+const helpSearch = get('help-search');
+const helpTopics = get('help-topics');
+function filterHelp() {
+    const normalize = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const words = normalize(helpSearch.value.trim()).split(/\s+/);
+    for (const topic of helpTopics.querySelectorAll('details')) {
+        const content = normalize(topic.textContent);
+        topic.hidden = !words.every(word => content.includes(word));
+        topic.open = !topic.hidden && !!words[0];
+    }
+    get('help-empty').hidden = !!helpTopics.querySelector('details:not([hidden])');
+    helpTopics.scrollTop = 0;
+}
+get('open-help').addEventListener('click', () => {
+    helpSearch.value = '';
+    filterHelp();
+    helpDialog.showModal();
+});
+get('close-help').addEventListener('click', () => helpDialog.close());
+helpSearch.addEventListener('input', filterHelp);
+document.addEventListener('interface-language', () => {
+    if (helpDialog.open) filterHelp();
+});
 const settings = get('settings');
 const provider = get('provider');
 const saveHistorySetting = get('save-history');
@@ -93,15 +117,25 @@ function lowQuotaWindow(row, now) {
     return remaining !== null && remaining <= 10;
 }
 
-function quotaBadgeCredits({ rows, route }) {
-    if (route !== 'extra') return null;
-    const extra = rows.get('extra');
-    if (extra.unlimited) return null;
-    if (Number.isFinite(extra.balance) && extra.balance >= 0) return extra.balance;
-    if (extra.unit === 'credits' && Number.isFinite(extra.limit) && Number.isFinite(extra.used)) {
-        return Math.max(0, extra.limit - extra.used);
+function quotaBadgeCredits({ rows, route }, now) {
+    const row = rows.get(route) ?? [...rows.values()].find(window => window.unit === 'credits' &&
+        window.kind !== 'extra' && quotaPercent(window) === 100 &&
+        (!Number.isFinite(window.resetsAt) || window.resetsAt * 1000 > now));
+    if (!row || row.unlimited || (route !== 'extra' && row.unit !== 'credits')) return null;
+    if (Number.isFinite(row.balance) && row.balance >= 0) return row.balance;
+    if (row.unit === 'credits' && Number.isFinite(row.limit) && Number.isFinite(row.used)) {
+        return Math.max(0, row.limit - row.used);
     }
     return null;
+}
+
+function quotaBadgeRemaining({ rows, route, remaining }, recurringAllowed, now) {
+    if (route === 'extra') return remaining;
+    const active = ['short', 'long'].map(kind => rows.get(kind))
+        .filter(row => row && (!Number.isFinite(row.resetsAt) || row.resetsAt * 1000 > now))
+        .map(quotaRemaining).filter(Number.isFinite);
+    if (!active.length) return null;
+    return recurringAllowed === false ? 0 : Math.min(...active);
 }
 
 function quotaReset(row, now, short = false) {
@@ -206,16 +240,17 @@ function updateQuotaBadge(windows, recurringAllowed, id = appliedProvider, statu
     const { rows, available } = quota;
     const warning = available === false || [...rows.values()].some(row => lowQuotaWindow(row, now));
     const badge = get('usage-warning');
-    const balance = status === 'error' ? null : quotaBadgeCredits(quota);
+    const remaining = status === 'error' ? null : quotaBadgeRemaining(quota, recurringAllowed, now);
+    const balance = status === 'error' ? null : quotaBadgeCredits(quota, now);
     const credits = balance !== null;
     badge.hidden = !rows.size && !warning;
     badge.classList.toggle('quota-alert-low', warning);
-    badge.classList.toggle('quota-credits', credits);
     const count = get('quota-badge-count');
-    count.hidden = !credits;
-    count.textContent = credits ? quotaNumber.format(balance) + uiText(' créditos') : '';
-    badge.querySelector('use').setAttribute('href', credits ? '#icon-coin' : '#icon-lucide-circle-gauge');
-    const summary = credits ? count.textContent + uiText(' restantes') : uiText('Consultar uso de cuota');
+    count.hidden = !credits && remaining === null;
+    count.textContent = credits ? quotaNumber.format(balance) + uiText(quota.route === 'extra' ?
+        ' créditos restantes' : ' créditos de IA restantes') :
+        remaining !== null ? quotaNumber.format(remaining) + uiText('% Restante') : '';
+    const summary = count.textContent || uiText('Consultar uso de cuota');
     badge.firstElementChild.setAttribute('aria-label', (providerLabels.get(id) ?? id) + ' \u00b7 ' +
         summary + (warning ? uiText(' \u00b7 Cuota baja o agotada') : ''));
     const tooltip = get('quota-tooltip');
@@ -611,6 +646,8 @@ let transcriptLoad;
 let turnConversation;
 let turnStream;
 let previousSubmission;
+let connectionTimer;
+let retryingConnection = false;
 let fileContext = [];
 let turnUsage;
 const turnItems = [];
@@ -772,8 +809,6 @@ function showLinkTooltip(anchor, target) {
     linkTooltip.classList.toggle('chat-link-preview', web);
     linkTooltip.setAttribute('role', web ? 'group' : 'tooltip');
     linkTooltip.hidden = false;
-    if (draftLinks.contains(anchor)) input.after(linkTooltip);
-    else anchor.after(linkTooltip);
     if (!web) {
         linkTooltip.textContent = target;
         anchor.setAttribute('aria-describedby', linkTooltip.id);
@@ -932,6 +967,7 @@ function addImageArtifact(body, label, target, loadPreview) {
     if (!remote && (!/\.(?:png|jpe?g|gif|webp)$/i.test(target) || /^[a-z]+:\/\//i.test(target))) return false;
     const figure = document.createElement('figure');
     figure.className = 'reply-artifact';
+    if (!loadPreview) figure.dataset.previewPending = '';
     const caption = document.createElement('figcaption');
     if (!addInlineLink(caption, remote && label ? label : target, target, { proseLabel: remote })) return false;
     const status = document.createElement('p');
@@ -1171,14 +1207,13 @@ function updateControls() {
     get('stop').disabled = !!stopMode;
     get('stop-background').hidden = !busy;
     get('stop-background').disabled = !!stopMode;
-    input.readOnly = submitting && conversation === turnConversation;
     const modelLocked = submitting || !connected || !models.length;
     model.disabled = modelLocked;
     modelPicker.disabled = modelLocked;
     updateModelPicker();
     if (modelPicker.disabled) modelMenu.hidePopover();
-    permissions.disabled = locked;
-    if (locked) permissionsPanel.hidePopover();
+    permissions.disabled = submitting;
+    if (submitting) permissionsPanel.hidePopover();
     effort.disabled = modelLocked || effort.options.length <= 1;
 }
 
@@ -1425,6 +1460,7 @@ function createTurnActivity(target = transcript, live = false) {
     const status = document.createElement('span');
     const steps = document.createElement('div');
     group.className = 'turn-activity';
+    group.classList.toggle('activity-live', live);
     status.setAttribute('role', 'status');
     const indicator = icon('chevron');
     indicator.classList.add('activity-chevron');
@@ -1829,12 +1865,15 @@ function addCodeToolbar(code) {
     wrapper.append(toolbar, pre);
 }
 
-function addRecord(record, index) {
-    const message = addMessage(record.role === 'user' ? 'You' : (conversationProviderNames[record.provider] ?? activeName), record.text, record.images);
+function addRecord(record, index, reply) {
+    const message = reply ?? addMessage(record.role === 'user' ? 'You' : (conversationProviderNames[record.provider] ?? activeName), record.text, record.images);
     const actions = document.createElement('div');
     actions.className = 'message-actions';
     if (record.role === 'assistant') {
-        renderReply(message.body, record.text);
+        if (reply) {
+            transcript.append(reply.article);
+            finalizeStreamingReply(reply);
+        } else renderReply(message.body, record.text);
         if (record.text) addCopyAction(actions, record.text);
         for (const code of message.body.querySelectorAll('pre code')) addCodeToolbar(code);
         if (record.interrupted) addAction(message.content, uiText('Respuesta interrumpida'), null);
@@ -1894,7 +1933,7 @@ function forkAt(index, resend) {
     if (resend) form.requestSubmit();
 }
 
-function renderTranscript(latestState = null, scrollToEnd = true) {
+function renderTranscript(latestState = null, scrollToEnd = true, completedReplies) {
     hideLinkTooltip();
     transcript.replaceChildren();
     let activity;
@@ -1905,7 +1944,7 @@ function renderTranscript(latestState = null, scrollToEnd = true) {
     const lastPrompt = records.findLastIndex(record => record.role === 'user');
     records.forEach((record, index) => {
         if (record.role !== 'tool') {
-            const article = addRecord(record, index);
+            const article = addRecord(record, index, completedReplies?.get(record));
             if (record.role === 'user') {
                 activity = undefined;
                 prompt = article;
@@ -1964,8 +2003,8 @@ function renderTranscript(latestState = null, scrollToEnd = true) {
     }
     if (conversation === turnConversation && turnStream) {
         transcript.append(turnStream);
-        refreshFileReferences();
     }
+    if (turnStream || completedReplies?.size) refreshFileReferences();
     get('welcome').hidden = !!transcript.childElementCount || !conversation;
     if (scrollToEnd) scrollTranscriptToEnd();
 }
@@ -2021,17 +2060,19 @@ function acknowledgeTurn(id, source) {
 }
 
 function showCompletion(activity, completion, outcome) {
-    const { files_changed, tests_summary, duration_ms, status } = completion;
-    const metrics = [turnDuration(duration_ms)];
-    if (files_changed) metrics.push(files_changed + ' ' + uiText(files_changed === 1 ? 'archivo modificado' : 'archivos modificados'));
-    if (tests_summary?.passed) metrics.push(uiText('Pruebas superadas') + ' ' + tests_summary.passed);
+    const { duration_ms, status } = completion;
     const chip = document.createElement('span');
     chip.className = 'turn-metrics';
-    chip.textContent = metrics.join(' · ');
+    chip.textContent = turnDuration(duration_ms);
     activity.status.after(chip);
     activity.group.dataset.turnId = completion.turn_id;
     activity.group.toggleAttribute('data-warning', status === 'warn');
     activity.completedLabel = uiText(outcome);
+    if (outcome === 'Completado') {
+        activity.status.classList.add('activity-success');
+        activity.status.textContent = activity.completedLabel;
+        activity.status.prepend(icon('check'));
+    }
 }
 
 lastResult.addEventListener('click', () => {
@@ -2629,6 +2670,13 @@ get('retry').addEventListener('click', () => {
     startSubmission(conversation, { ...submission, followUp: uiText('Reintento') });
 });
 
+get('retry-connection').addEventListener('click', () => {
+    if (!submitting || retryingConnection || turnConversation !== conversation) return;
+    retryingConnection = true;
+    get('retry-connection').disabled = true;
+    vscode.postMessage({ type: 'cancel-pending-send' });
+});
+
 function selectedModel() {
     return models.find(entry => entry.model === model.value) ??
         models.find(entry => !model.value && entry.isDefault);
@@ -2724,16 +2772,19 @@ effort.addEventListener('change', () => {
     updateModelPicker();
     saveModelPreference();
 });
+function selectedPermission(id = conversation) {
+    return conversationPermissions.get(id) ?? defaultApprovals?.[activeProvider] ??
+        (activeProvider === 'codex' ? 'manual' : 'default');
+}
+
 function renderPermissions() {
     const profile = providerPermissions()[permissionProvider];
     if (!profile) return;
-    const canSelect = permissionProvider !== 'copilot';
-    const mode = conversationPermissions.get(conversation) ?? defaultApprovals?.[permissionProvider] ??
-        (permissionProvider === 'claude' ? 'default' : 'manual');
+    const mode = selectedPermission();
     permissionsLabel.textContent = uiText('Permisos');
     permissionOptions.replaceChildren();
     for (const [id, iconName, label, description] of profile.options) {
-        const option = document.createElement(canSelect ? 'button' : 'div');
+        const option = document.createElement('button');
         const content = document.createElement('span');
         const name = document.createElement('span');
         const detail = document.createElement('span');
@@ -2747,29 +2798,22 @@ function renderPermissions() {
         content.append(name, detail);
         option.className = 'permission-option';
         option.append(icon(iconName), content);
-        if (canSelect) {
-            option.type = 'button';
-            option.dataset.tooltip = description;
-            option.classList.add('quiet');
-            option.setAttribute('aria-pressed', String(id === mode));
-            option.autofocus = id === mode;
-            option.append(check);
-            if (id === mode) permissionsLabel.textContent = label;
-            option.addEventListener('click', () => {
-                if (permissions.disabled) return;
-                conversationPermissions.set(conversation, id);
-                permissionsPanel.hidePopover();
-                renderPermissions();
-                permissions.focus();
-            });
-        }
+        option.type = 'button';
+        option.dataset.tooltip = description;
+        option.classList.add('quiet');
+        option.setAttribute('aria-pressed', String(id === mode));
+        option.append(check);
+        if (id === mode) permissionsLabel.textContent = label;
+        option.addEventListener('click', () => {
+            if (permissions.disabled) return;
+            conversationPermissions.set(conversation, id);
+            permissionsPanel.hidePopover();
+            renderPermissions();
+            permissions.focus();
+        });
         permissionOptions.append(option);
     }
-    if (!canSelect) {
-        permissionsLabel.textContent = profile.options.find(([id]) => id === (defaultApprovals?.copilot ?? 'default'))?.[2] || uiText('Permisos');
-    }
-    permissions.dataset.tooltip = canSelect ? uiText('Cambiar el modo de aprobaci\u00f3n: ') + permissionsLabel.textContent
-        : uiText('Consultar los modos de aprobaci\u00f3n de Copilot CLI');
+    permissions.dataset.tooltip = uiText('Cambiar el modo de aprobación: ') + permissionsLabel.textContent;
 }
 
 function showProviderPermissions(id, name, connected, relocalize = false) {
@@ -2781,8 +2825,8 @@ function showProviderPermissions(id, name, connected, relocalize = false) {
     get('permissions-title').textContent = uiText('Permisos de ') + name;
     get('permissions-docs').href = profile.docs;
     const note = get('permissions-note');
-    note.hidden = id !== 'copilot';
-    note.textContent = uiText('Cambia el modo de Copilot en Ajustes. Se aplica al siguiente turno.');
+    note.hidden = false;
+    note.textContent = uiText('El modo se aplica a los próximos mensajes que envíes o pongas en cola.');
     permissionsControl.hidden = id === 'codex' && !connected;
     if (permissionsControl.parentElement !== slot) slot.append(permissionsControl);
     renderPermissions();
@@ -2801,13 +2845,21 @@ function startSubmission(id, submission) {
     turnConversation = id;
     turnResults.delete(id);
     previousSubmission = submission;
+    get('retry-connection').disabled = false;
     flushRecovery();
+    const entry = conversations.get(id);
+    const firstSend = !entry?.storedThreadId && !entry?.records.some(record => record.role === 'user');
+    const connectingNotice = firstSend ? uiText('Conectando con ') + activeName + '...' : '';
     if (id === conversation) {
-        showError(uiText('Conectando con ') + activeName + '...', 'Aviso');
+        showError(connectingNotice);
         get('retry').hidden = true;
     }
+    connectionTimer = setTimeout(() => {
+        if (!submitting || previousSubmission !== submission || id !== conversation) return;
+        if (connectingNotice && chatErrorSource === connectingNotice) showError('');
+        get('connection-alert').hidden = false;
+    }, 5000);
     updateControls();
-    const entry = conversations.get(id);
     const prior = [entry?.digest, ...(entry?.records ?? []).slice(entry?.contextStart ?? 0)
         .filter(record => record.role !== 'tool').map(describeRecord)].filter(Boolean).join('\n\n').slice(-94000);
     vscode.postMessage({
@@ -2834,7 +2886,7 @@ function submitComposer(action = 'send') {
     const submission = {
         text: input.value, attachments, files: fileContext,
         model: action === 'send' && activeProvider !== 'copilot' ? model.value : selectedModel()?.model ?? model.value,
-        effort: effort.value, permissionMode: conversationPermissions.get(id),
+        effort: effort.value, permissionMode: selectedPermission(id),
     };
     input.value = '';
     attachments = [];
@@ -3130,6 +3182,9 @@ window.addEventListener('message', ({ data }) => {
             break;
         case 'sent': {
             if (!turnConversation || !previousSubmission) break;
+            clearTimeout(connectionTimer);
+            get('connection-alert').hidden = true;
+            retryingConnection = false;
             const id = turnConversation;
             const visible = conversation === id;
             submitting = false;
@@ -3312,7 +3367,7 @@ window.addEventListener('message', ({ data }) => {
             if (data.type === 'reply') {
                 cancelAnimationFrame(reply.renderFrame);
                 reply.renderFrame = undefined;
-                renderReply(reply.body, reply.text);
+                finalizeStreamingReply(reply);
                 if (follow) transcript.scrollTop = transcript.scrollHeight;
             } else if (reply.renderFrame === undefined) {
                 reply.renderFrame = requestAnimationFrame(() => {
@@ -3329,6 +3384,14 @@ window.addEventListener('message', ({ data }) => {
         }
         case 'done': {
             if (!turnConversation) break;
+            clearTimeout(connectionTimer);
+            get('connection-alert').hidden = true;
+            const retry = retryingConnection && data.pendingSendCancelled;
+            retryingConnection = false;
+            if (retry) {
+                startSubmission(turnConversation, previousSubmission);
+                break;
+            }
             const follow = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
             const scrollTop = transcript.scrollTop;
             const finished = turnConversation;
@@ -3348,6 +3411,7 @@ window.addEventListener('message', ({ data }) => {
             const outcome = data.interrupted ? 'Cancelado' : data.error ? 'Error' : data.truncated ? 'Truncado' :
                 data.parallelWork ? 'Turno principal cerrado · Subagentes en curso según el último estado' : warning ? 'Completado con avisos' : 'Completado';
             const elapsed = turnStatus ? data.durationMs ?? (performance.now() - turnStarted) : undefined;
+            const completedReplies = new Map();
             const duration = elapsed !== undefined ? ' \u00b7 ' + turnDuration(elapsed) : '';
             const result = uiText(outcome) + duration;
             const completion = turnStatus && reportTurn(warning ? 'warn' : 'ok', elapsed, follow, outcome,
@@ -3369,10 +3433,12 @@ window.addEventListener('message', ({ data }) => {
                             kind: item.kind, heading: item.heading, changes: item.changes,
                             exitCode: item.exitCode, durationMs: item.durationMs, outputTruncated: item.outputTruncated });
                     } else if (item.text) {
-                        entry.records.push({
+                        const record = {
                             id: crypto.randomUUID(), role: 'assistant', provider: entry.provider, text: item.text,
                             interrupted: !!data.interrupted || !!data.error || !!data.truncated,
-                        });
+                        };
+                        entry.records.push(record);
+                        if (visible) completedReplies.set(record, item);
                     }
                 }
                 const meta = [];
@@ -3420,7 +3486,7 @@ window.addEventListener('message', ({ data }) => {
             submitting = false;
             busy = false;
             if (visible) {
-                if (entry) renderTranscript(latestState, follow);
+                if (entry) renderTranscript(latestState, follow, completedReplies);
                 showTurnResult();
             } else {
                 transcriptPositions.delete(finished);

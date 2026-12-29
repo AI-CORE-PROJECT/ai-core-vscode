@@ -382,7 +382,7 @@ function dispatchFollowUp(id, confirmed = false) {
         return;
     }
     if (!confirmed && !next.awaitingStop && (['full', 'bypassPermissions', 'allow-all'].includes(next.permissionMode) ||
-        (next.permissionMode && next.permissionMode !== conversationPermissions.get(id)))) {
+        (next.permissionMode && next.permissionMode !== selectedPermission(id)))) {
         queue.paused = 'Cola pausada · Revisa los permisos antes de continuar.';
         return;
     }

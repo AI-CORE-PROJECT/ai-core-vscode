@@ -109,7 +109,7 @@ function showInteraction(relocalize = false) {
                     return;
                 }
                 startSubmission(conversation, { text, attachments: [], files: [], model: model.value,
-                    effort: effort.value, permissionMode: conversationPermissions.get(conversation) });
+                    effort: effort.value, permissionMode: selectedPermission() });
             }
             asyncQuestions.delete(request.id);
             showInteraction();
@@ -163,7 +163,7 @@ function showInteraction(relocalize = false) {
                 queue.items.unshift({
                     text: feedback.value.trim(), files: [], attachments: [],
                     model: previousSubmission?.model, effort: previousSubmission?.effort,
-                    permissionMode: previousSubmission?.permissionMode, followUp: uiText('Ajuste del plan'),
+                    permissionMode: selectedPermission(), followUp: uiText('Ajuste del plan'),
                 });
                 followUps.set(turnConversation, queue);
                 flushRecovery();
@@ -247,7 +247,7 @@ function showInteraction(relocalize = false) {
         free.addEventListener('keydown', event => {
             if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); next.click(); }
         });
-        if (page || keepFocus) (options[0] ?? free).focus();
+        if (keepFocus) (options[0] ?? free).focus();
         if (question.other) restoreInput(free);
     }
     redrawInteraction = () => {

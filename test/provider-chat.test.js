@@ -68,6 +68,22 @@ test('Copilot loads an existing ACP session without duplicating history', async 
     assert.deepEqual(methods, ['initialize', 'session/load', 'session/prompt']);
 });
 
+test('Copilot cancels a pending send before submitting the prompt', async () => {
+    const methods = [];
+    const events = [];
+    const { CopilotChat } = mockProvider((child, message) => {
+        methods.push(message.method);
+    });
+    const chat = new CopilotChat('synthetic', process.cwd(), event => events.push(event), async () => undefined);
+    const send = chat.send('example', [], 'thread', '', '', process.cwd(), 'default');
+    chat.cancelPendingSend();
+    await send;
+
+    assert.deepEqual(methods, ['initialize']);
+    assert.deepEqual(events.map(event => [event.type, event.pendingSendCancelled]), [['done', true]]);
+    assert.equal(chat.active, false);
+});
+
 test('Claude streams, answers permission prompts and resumes its own session', async () => {
     const events = [];
     let sends = 0;

@@ -7,7 +7,7 @@ function initCommands() {
 
     function token() {
         const caret = input.selectionStart;
-        if (input.readOnly || input.selectionEnd !== caret || document.activeElement !== input) return;
+        if (input.selectionEnd !== caret || document.activeElement !== input) return;
         const match = input.value.slice(0, caret).match(/(?:^|\s)(\/[\p{L}\p{N}_.-]*)$/u);
         if (!match) return;
         const start = caret - match[1].length;

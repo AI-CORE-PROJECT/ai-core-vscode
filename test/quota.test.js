@@ -38,12 +38,13 @@ test('monthly-only, unlimited and expired readings do not invent short quota', (
     assert.equal(stale.remaining, null);
 });
 
-test('toolbar shows a balance only when extra credits are the active route', () => {
+test('toolbar shows available plan credits or the balance of an active extra route', () => {
     const badge = vm.runInNewContext(source.slice(start, end) + '\nquotaBadgeCredits');
     const wallet = { kind: 'extra', available: true, balance: 217.01 };
     const copilot = { ...long, unit: 'credits', limit: 500, used: 80 };
     assert.equal(badge(summarize([short, long, wallet], true, now)), null);
-    assert.equal(badge(summarize([copilot], undefined, now)), null);
+    assert.equal(badge(summarize([copilot], undefined, now)), 420);
+    assert.equal(badge(summarize([{ ...copilot, used: 500, usedPercent: 100 }], undefined, now), now), 0);
     assert.equal(badge(summarize([wallet], undefined, now)), null);
     assert.equal(badge(summarize([short, wallet], false, now)), 217.01);
     for (const window of [short, long]) {
@@ -52,4 +53,15 @@ test('toolbar shows a balance only when extra credits are the active route', () 
         assert.equal(badge(summarize([exhausted, { ...wallet, available: false }], undefined, now)), null);
     }
     assert.equal(badge(summarize([{ ...short, usedPercent: 100 }, wallet], undefined, now + 301000)), null);
+});
+
+test('toolbar shows the closest current limit or the percentage of usable extra capacity', () => {
+    const remaining = vm.runInNewContext(source.slice(start, end) + '\nquotaBadgeRemaining');
+    const exhausted = { ...long, usedPercent: 100 };
+    const extra = { kind: 'extra', available: true, usedPercent: 17 };
+    assert.equal(remaining(summarize([short, long], true, now), true, now), 52);
+    assert.equal(remaining(summarize([short, exhausted], undefined, now), undefined, now), 0);
+    assert.equal(remaining(summarize([short, exhausted, extra], undefined, now), undefined, now), 83);
+    assert.equal(remaining(summarize([short], undefined, now + 301000), undefined, now + 301000), null);
+    assert.equal(remaining(summarize([{ kind: 'long', unlimited: true }], undefined, now), undefined, now), null);
 });

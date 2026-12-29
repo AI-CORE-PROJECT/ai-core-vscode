@@ -1,5 +1,13 @@
 # Changes
 
+## 0.6.7
+
+- Add searchable, localized help to the chat header.
+- Allow approval changes during a running turn and capture the selected mode for each queued or redirected instruction across all three providers.
+- Keep rich text and validated links stable as replies finish, preserve composer focus during background updates, and show remaining credits beside the usage icon.
+- Show the remaining provider quota in the header, align the working activity with the reply, and show a check and duration on completed turns.
+- Show the connection notice on the first chat send and offer a retry when send confirmation takes five seconds.
+
 ## 0.6.6
 
 - Exclude ignored paths from current and saved turn file reviews, including files added to Git by force.

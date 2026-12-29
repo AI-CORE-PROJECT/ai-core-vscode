@@ -107,6 +107,14 @@ async function chat(provider) {
         check(languagePreference === 'auto', 'automatic language on startup');
         send({ type: 'interface-language', language: 'es', preference: 'es' });
         const settingsDialog = get('settings');
+        get('open-help').click();
+        check(helpDialog.open && document.activeElement === helpSearch && helpDialog.clientHeight === innerHeight,
+            'full sidebar help opens with search focused');
+        helpSearch.value = 'redireccion';
+        helpSearch.dispatchEvent(new Event('input'));
+        check(helpTopics.querySelector('details[open] summary')?.textContent.includes('Cola'), 'accent insensitive help search');
+        get('close-help').click();
+        check(!helpDialog.open, 'help closes');
         settingsDialog.style.width = '240px';
         get('setup').click();
         const accountTab = get('settings-tab-account');
@@ -115,10 +123,19 @@ async function chat(provider) {
         const wallet = { kind: 'extra', available: true, balance: 42 };
         const usage = get('usage-warning');
         updateQuotaBadge([{ kind: 'long', usedPercent: 100 }, wallet], undefined, provider);
-        check(get('quota-badge-count').textContent === '42 créditos', 'extra credits in toolbar');
-        updateQuotaBadge([{ kind: 'long', usedPercent: 40 }, wallet], true, provider);
-        check(!usage.hidden && get('quota-badge-count').hidden &&
-            usage.querySelector('use').getAttribute('href') === '#icon-lucide-circle-gauge', 'included quota uses the Lucide circle gauge');
+        check(get('quota-badge-count').textContent === '42 créditos restantes' &&
+            usage.querySelector('use').getAttribute('href') === '#icon-lucide-circle-gauge', 'extra credits use the regular quota indicator');
+        updateQuotaBadge([{ kind: 'long', unit: 'credits', limit: 500, used: 80, usedPercent: 16 }], true, provider);
+        check(get('quota-badge-count').textContent === '420 créditos de IA restantes', 'plan credits show their remaining balance');
+        const topbar = get('open-help').closest('.topbar');
+        topbar.style.width = '260px';
+        check(get('setup').getBoundingClientRect().right <= topbar.getBoundingClientRect().right &&
+            get('open-help').offsetWidth === 28, 'help and settings fit in a narrow sidebar');
+        topbar.style.removeProperty('width');
+        updateQuotaBadge([{ kind: 'short', usedPercent: 14 }, { kind: 'long', usedPercent: 26 }, wallet], true, provider);
+        check(!usage.hidden && !get('quota-badge-count').hidden && get('quota-badge-count').textContent === '74% Restante' &&
+            usage.querySelector('use').getAttribute('href') === '#icon-lucide-circle-gauge' &&
+            get('quota-tooltip').textContent.includes('86% libre'), 'header shows the binding quota and hover retains both windows');
         renderQuota({ windows: [{ kind: 'short', usedPercent: 39 }] });
         const quotaTrack = get('usage-windows').querySelector('.quota-preview-bar');
         check(quotaTrack.offsetHeight === 5 && quotaTrack.offsetWidth === quotaTrack.parentElement.clientWidth &&
@@ -659,8 +676,13 @@ async function chat(provider) {
         send({ type: 'interaction', id: 'qa2', kind: 'approval', title: 'Command', details: '<b>test</b>' });
         check(!card.hidden && get('limit-card').hidden && card.querySelector('.notice-primary').disabled, 'no default answer');
         card.querySelector('input').click();
+        card.querySelector('.notice-primary').focus();
         card.querySelector('.notice-primary').click();
         check(card.querySelector('input').type === 'password', 'secret');
+        input.focus();
+        input.setSelectionRange(2, 2);
+        send({ type: 'interface-language', language: 'es', preference: 'es' });
+        check(document.activeElement === input && input.selectionStart === 2, 'redrawing a later question keeps composer focus and caret');
         send({ type: 'interaction-end', id: 'qa1' });
         check(!card.querySelector('b') && card.querySelector('pre').textContent === '<b>test</b>', 'safe display');
         [...card.querySelectorAll('button')].find(button => button.textContent === 'Rechazar').click();
@@ -671,6 +693,20 @@ async function chat(provider) {
         typeCommand('Sample turn');
         get('send').click();
         send({ type: 'sent', text: 'Sample turn', images: [] });
+        const runningMode = previousSubmission.permissionMode;
+        const alternate = modes.findIndex(([mode]) => mode !== runningMode);
+        permissions.click();
+        permissionOptions.children[alternate].click();
+        check(!permissions.disabled && selectedPermission() === modes[alternate][0] &&
+            previousSubmission.permissionMode === runningMode, 'select next permissions during an active turn');
+        typeCommand('Queued example');
+        get('enqueue').click();
+        const queuedMessage = followUps.get(id).items.at(-1);
+        permissionOptions.children[modes.findIndex(([mode]) => mode === runningMode)].click();
+        check(queuedMessage.permissionMode === modes[alternate][0] && selectedPermission() === runningMode,
+            'queued message retains its selected permissions');
+        followUps.delete(id);
+        renderFollowUps();
         const turnEvents = [];
         for (const name of ['turn.progress', 'turn.waiting', 'turn.completed', 'turn.acknowledged']) {
             window.addEventListener(name, event => turnEvents.push({ ...event.detail, type: name }));
@@ -691,6 +727,10 @@ async function chat(provider) {
             exitCode: 0, heading: 'node --test', detail: 'ℹ pass 7\\nℹ fail 0' });
         send({ type: 'reply', item: 'intermediate', text: 'Checking changes' });
         send({ type: 'reply', item: 'final', text: 'Final answer ' + 'sample text '.repeat(800) });
+        const workingSummary = turnActivity.group.querySelector('summary').getBoundingClientRect();
+        const liveReply = transcript.querySelector('.assistant-message:last-child').getBoundingClientRect();
+        check(Math.abs(workingSummary.left - liveReply.left) < 1 && Math.abs(workingSummary.right - liveReply.right) < 1,
+            'working summary spans the same width as the reply');
         get('setup').focus();
         send({ type: 'done', durationMs: 1200 });
         const completion = currentEntry().records.at(-1).completion;
@@ -698,6 +738,11 @@ async function chat(provider) {
             completion.tests_summary?.passed === 7 && transcript.querySelector('.turn-metrics') &&
             turnEvents.some(event => event.turn_id === completion.turn_id && event.status === 'ok'),
             'structured completion and verified metrics');
+        const completedHeading = transcript.querySelector('.activity-completed[data-turn-id] > summary');
+        check(completedHeading.querySelector('.activity-success > .ui-icon use').getAttribute('href') === '#icon-check' &&
+            completedHeading.querySelector('.activity-success').textContent === 'Completado' &&
+            completedHeading.querySelector('.turn-metrics').textContent === turnDuration(1200),
+            'completed heading shows a check before the status and only the duration in its badge');
         const resultSummary = [...transcript.querySelectorAll('.assistant-message')].at(-1);
         let revealedResult = false;
         resultSummary.scrollIntoView = options => { revealedResult = options.block === 'start' && resultSummary.textContent.includes('Final answer'); };
@@ -727,9 +772,30 @@ async function chat(provider) {
         check(!retryButton.hidden && retryIcon.right < retryLabel.left &&
             Math.abs((retryIcon.top + retryIcon.bottom) - (retryLabel.top + retryLabel.bottom)) < 2,
             'retry button aligns the icon and label on the same row');
-        retryButton.click();
+        const schedule = window.setTimeout;
+        let connectionDeadline;
+        window.setTimeout = (callback, delay, ...args) => {
+            if (delay === 5000) {
+                connectionDeadline = callback;
+                return;
+            }
+            return schedule(callback, delay, ...args);
+        };
+        try {
+            retryButton.click();
+        } finally {
+            window.setTimeout = schedule;
+        }
         check(submitting && turnConversation === id && previousSubmission.text === 'retry test' &&
-            input.value === draft.text, 'retry sends directly and preserves draft');
+            !input.readOnly && input.value === draft.text, 'retry sends directly and leaves the draft editable');
+        check(chatError.hidden && get('connection-alert').hidden, 'later send starts without a notice');
+        connectionDeadline();
+        check(!get('connection-alert').hidden && !get('retry-connection').disabled, 'slow send offers retry at five seconds');
+        get('retry-connection').click();
+        check(retryingConnection && get('retry-connection').disabled, 'retry waits for cancellation');
+        send({ type: 'done', pendingSendCancelled: true });
+        check(submitting && !retryingConnection && get('connection-alert').hidden &&
+            previousSubmission.text === 'retry test', 'confirmed cancellation resends the same message');
         send({ type: 'sent', text: 'retry test', images: [] });
         const modified = { type: 'activity', item: 'file-change', kind: 'file', status: 'completed',
             changes: [{ path: 'example.js', operation: 'update', oldText: 'old', newText: 'new' }] };
@@ -745,11 +811,15 @@ async function chat(provider) {
         const richBody = replies.get('example-link').body;
         const heading = richBody.querySelector('h2');
         const fileLink = richBody.querySelector('.chat-link');
+        fileLink.dispatchEvent(new Event('mouseenter'));
         send({ type: 'delta', item: 'example-link', text: '\\n- **New item**' });
         await new Promise(resolve => requestAnimationFrame(resolve));
         check(heading && fileLink && richBody.querySelector('h2') === heading && richBody.querySelector('.chat-link') === fileLink &&
             richBody.querySelector('li strong')?.textContent === 'New item',
             'streaming preserves existing rich text and validated links while adding list items');
+        send({ type: 'reply', item: 'example-link', text: richText + '\\n- **New item**' });
+        check(richBody.querySelector('.chat-link') === fileLink && !richBody.contains(linkTooltip),
+            'finalizing a reply preserves the validated link and keeps its preview outside message content');
         turnStream.querySelector('.turn-activity .chat-link').click();
         for (const link of turnStream.querySelectorAll('.assistant-message .chat-link')) link.click();
         const command = { type: 'activity', item: 'sample-task', kind: 'command', label: 'Sample command',
@@ -819,6 +889,8 @@ async function chat(provider) {
         check(card.hidden, 'async answer accepted');
         send({ ...question, item: 'another' });
         send({ type: 'done', error: 'Example error' });
+        check(fileLink.isConnected && richBody.querySelector('.chat-link') === fileLink,
+            'closing the turn keeps the same validated link in the transcript');
         check(turnEvents.some(event => event.status === 'warn'), 'warning completion');
         check(!card.hidden && card.querySelector('input'), 'async question survives completion');
         card.querySelector('input').click();

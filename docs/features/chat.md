@@ -1,5 +1,8 @@
 # Chat and providers
 
+Open **Ayuda** with the question mark beside Settings. Search by topic or expand
+a section to read instructions. Close the dialog with the cross or Escape.
+
 ## Find agents and skills
 
 The extension scans the tool directories once at activation. Reload the VS Code
@@ -76,6 +79,7 @@ The Codex selectors display the default model and reasoning effort when the App 
 
 - Hover over a web or file link, or focus it with the keyboard, to see its destination. Pasted web links support the same preview before sending. Drafts display each URL inline, including repeated links. Hover over the URL to preview it, click to edit, or use Ctrl+click (Cmd+click on macOS) to open it. Web links open in the browser. Hover over a public HTTPS link or focus it to see a preview with the page title, description and image when available. The preview requests the page and its preview image without URL query parameters. The original link remains available when the site offers no preview. File links open directly in VS Code and jump to a line when specified. VSIX packages and folders are shown in the system file manager. Relative paths resolve from the active workspace directory.
 - Use **Preparar reintento** after a failed, interrupted or truncated turn. Edit a message in a branch or use **Regenerar** to create an alternate response.
+- The first send in a chat shows **Conectando con [proveedor]…**. If a send is still awaiting confirmation after five seconds, **Problemas con la conexión** offers **Reintentar**. The retry starts after the pending send is cancelled. If the original send is confirmed first, that turn continues.
 - The endpoint and other provider-specific defaults come from the provider configuration.
 
 ## Generación de output en Codex (VS Code y CLI)
@@ -131,14 +135,19 @@ uses the short window when both included windows have capacity. An exhausted
 included window blocks that route. The meter shows an extra route when the
 provider reports usable extra capacity. Percentages from different periods stay
 separate. Expired readings remain unconfirmed until the provider supplies fresh data.
-The header badge shows a reported credit balance or the lowest remaining percentage
-from current periods. Hover over or focus the badge to see the quota breakdown and
-reported reset times. Its color warns when quota is low or exhausted.
+The header badge shows the lowest remaining percentage across current included
+periods. Codex reports usage in its primary and secondary rate-limit windows.
+Claude Code reports utilization in five-hour and seven-day windows. Copilot
+reports its premium or chat quota as a percentage or as used requests and an
+entitlement. Hover over or focus the badge to see the quota breakdown and reported
+reset times. Its color warns when quota is low or exhausted.
 
 Codex and Claude Code update the badge when their session reports quota changes.
 Codex and Copilot also refresh after a turn and every 30 seconds while the sidebar
 is visible. The badge uses reported values from the provider.
-Extra credits display as a balance when the provider supplies no percentage.
+When the active plan reports a measured balance in AI credits, the header shows
+the remaining credits next to the usage icon. Extra credits use the same
+indicator and show a balance when the provider supplies one.
 
 Codex supplies rolling limits and may report a credit balance. Claude Code reports
 the rolling windows observed in the chat. Copilot CLI shows its account allowance
@@ -150,7 +159,9 @@ Choose the default approval mode for your provider in **Ajustes → Preferencias
 select **Guardar cambios**. The preference is stored in VS Code and applies to
 chats that have no explicit selection. A selection made from the chat composer
 takes precedence for that chat during the sidebar session. Copilot can use its native CLI settings, assisted approval or allow-all.
-Changing the Copilot default restarts the ACP connection before the next turn.
+You can change the mode while a turn is running. Each queued message or redirection
+keeps the mode selected when you submitted it. The active turn keeps its original
+permissions. Copilot restarts the ACP connection when the next turn needs a different mode.
 
 ## Turn activity
 

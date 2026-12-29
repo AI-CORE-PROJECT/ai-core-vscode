@@ -427,7 +427,7 @@ function activate(context) {
                 const quotaChecks = new Map();
                 const quotaSnapshots = new Map();
                 let activeTurn;
-                let preparing = false;
+                let preparing;
                 let baseline;
                 const saved = context.workspaceState.get('chatHistorySnapshot');
                 const checkpoints = new Checkpoints(saved?.persistent ? saved.checkpoints : []);
@@ -487,9 +487,10 @@ function activate(context) {
                     activeTurn = undefined;
                     return { ...event, durationMs };
                 }
-                function currentChat(id = selected) {
+                function currentChat(id = selected, mode) {
                     let chat = chats.get(id);
-                    const copilotApproval = id === 'copilot' ? approvalDefaults(context.globalState.get('approvalDefaults')).copilot : undefined;
+                    const copilotApproval = id === 'copilot' ?
+                        mode ?? approvalDefaults(context.globalState.get('approvalDefaults')).copilot : undefined;
                     if (chat && !chat.closed) {
                         if (id !== 'copilot' || chat.active || chat.approvalMode === copilotApproval) return chat;
                         chat.dispose();
@@ -878,25 +879,27 @@ function activate(context) {
                         const permissionMode = message.permissionMode ?? approvalDefaults(context.globalState.get('approvalDefaults'))[selected];
                         if (!vscode.workspace.isTrusted ||
                             (selected === 'codex' && !Object.hasOwn(permissionModes, permissionMode)) ||
-                            (selected === 'claude' && !claudeModes.has(permissionMode))) {
+                            (selected === 'claude' && !claudeModes.has(permissionMode)) ||
+                            (selected === 'copilot' && !copilotApprovalFlags.has(permissionMode))) {
                             publish({ type: 'done', error: uiText('Selecciona un modo de permisos v\u00e1lido en una ventana de confianza.') });
                             return;
                         }
                         try {
                             requestedTurnDirectory = (selected === 'codex' && storedCodexThreads.get(message.storedThreadId)) ||
                                 workspaceDirectory();
-                            preparing = true;
+                            const preparation = preparing = {};
                             const directories = new Set([requestedTurnDirectory, ...(vscode.workspace.workspaceFolders ?? [])
                                 .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath)]);
                             const [capturedBaseline, trackedLists] = await Promise.all([
                                 checkpoints.begin(vscode, requestedTurnDirectory).catch(() => undefined),
                                 Promise.all([...directories].map(directory => gitTrackedFiles(directory).catch(() => []))),
                             ]);
+                            if (preparing !== preparation) return;
                             baseline = capturedBaseline;
                             requestedTrackedFiles = new Set(trackedLists.flat().map(path => changeKey(requestedTurnDirectory, path)));
-                            preparing = false;
+                            preparing = undefined;
                             if (disposed || !vscode.workspace.isTrusted) throw new Error('Workspace unavailable');
-                            await currentChat().send(
+                            await currentChat(selected, permissionMode).send(
                                 text, images, message.conversation, message.model, message.effort, requestedTurnDirectory,
                                 permissionMode, attachedContext, prior, instructions,
                                 selected === 'codex' ? message.storedThreadId :
@@ -1229,6 +1232,14 @@ function activate(context) {
                                 void notifyProject(uiText('No se pudo escribir el archivo exportado.'));
                             }
                         }
+                    } else if (message?.type === 'cancel-pending-send') {
+                        if (activeTurn) return;
+                        if (preparing) {
+                            preparing = undefined;
+                            publish({ type: 'done', pendingSendCancelled: true });
+                        } else if (chat instanceof CopilotChat) {
+                            chat.cancelPendingSend();
+                        }
                     } else if (message?.type === 'stop') {
                         if (activeTurn) activeTurn.stopping = true;
                         interactions.cancel();
@@ -1389,7 +1400,6 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-automatic" viewBox="0 0 24 24"><path d="m12 2 1.7 5.3L19 9l-5.3 1.7L12 16l-1.7-5.3L5 9l5.3-1.7zM5 15l.9 2.1L8 18l-2.1.9L5 21l-.9-2.1L2 18l2.1-.9zM19 13l.9 2.1 2.1.9-2.1.9L19 19l-.9-2.1L16 16l2.1-.9z"/></symbol>
         <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
         <symbol id="icon-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v5c0 5-3.3 8.3-8 10-4.7-1.7-8-5-8-10V6zM12 8v5m0 3h.01"/></symbol>
-        <symbol id="icon-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="6"/><path d="M12 9v6"/></symbol>
         <symbol id="icon-plan" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M9 10h6m-6 4h6m-6 4h3"/></symbol>
         <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m4 20 1-5L16 4l4 4L9 19zm10-14 4 4"/></symbol>
     </svg>
@@ -1402,9 +1412,72 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <div id="quota-tooltip" role="tooltip"></div>
             </div>
             <button id="new" class="quiet" type="button" aria-label="Nueva conversaci&#243;n" data-tooltip="Nueva conversaci&#243;n">${icon("compose")}</button>
+            <button id="open-help" class="quiet" type="button" aria-label="Ayuda" data-tooltip="Ayuda" aria-haspopup="dialog" aria-controls="help-dialog">${icon("lucide-circle-help")}</button>
             <button id="setup" class="quiet" type="button" aria-label="Ajustes" data-tooltip="Ajustes" aria-expanded="false" aria-controls="settings">${icon("settings")}</button>
         </div>
     </header>
+    <dialog id="help-dialog" class="sidebar-dialog" aria-labelledby="help-title">
+        <div class="sidebar-dialog-header">
+            <h1 id="help-title">${icon("lucide-circle-help")}Ayuda de AI-CORE</h1>
+            <button id="close-help" class="quiet" type="button" aria-label="Cerrar ayuda" data-tooltip="Cerrar ayuda">${icon("close")}</button>
+        </div>
+        <input id="help-search" type="search" placeholder="Buscar en la ayuda" aria-label="Buscar en la ayuda" autofocus>
+        <div id="help-topics" class="sidebar-dialog-body">
+            <p id="help-empty" role="status" hidden>Sin resultados. Prueba con otra palabra.</p>
+            <details>
+                <summary>Primeros pasos y conexión</summary>
+                <p>Abre una carpeta de confianza en VS Code. Pulsa el nombre del proveedor o el engranaje, entra en Cuenta y elige Codex, Claude Code o GitHub Copilot. Instala su CLI si falta, inicia sesión y guarda los cambios. Pulsa Nueva conversación para empezar.</p>
+            </details>
+            <details>
+                <summary>Escribir, enviar y adjuntar</summary>
+                <p>Enter envía y Mayús + Enter añade una línea. Con + puedes adjuntar la selección del editor, una pestaña abierta o archivos. Admite hasta tres textos de 32 KB y cuatro imágenes de 5 MB si el modelo permite imágenes. También puedes pegar o arrastrar imágenes.</p>
+            </details>
+            <details>
+                <summary>Agentes, skills y comandos /</summary>
+                <p>Escribe / al principio o después de un espacio para buscar herramientas de AI-CORE o personales. Usa las flechas y Enter o Tab para insertar el comando. Esc cierra la lista. Recarga la ventana de VS Code tras añadir herramientas.</p>
+            </details>
+            <details>
+                <summary>Modelo, esfuerzo y contexto</summary>
+                <p>Pulsa el modelo bajo el mensaje para elegir entre las opciones del proveedor. El esfuerzo regula cuánto razonamiento solicita el turno. El círculo de contexto muestra el uso de la conversación. Compactar contexto inicia una sesión con un resumen editable y conserva el historial. Nuevo chat con resumen prepara un borrador aparte.</p>
+            </details>
+            <details>
+                <summary>Permisos y aprobaciones</summary>
+                <p>Elige el modo junto a los adjuntos. Manual pide confirmación para las acciones que controla el proveedor. Los modos automáticos delegan parte de la revisión. El acceso completo permite más acciones sin preguntar. En Ajustes → Preferencias defines el valor inicial por agente. Puedes cambiarlo mientras trabaja para los siguientes mensajes.</p>
+            </details>
+            <details>
+                <summary>Cola, redirección y parada</summary>
+                <p>Durante un turno, pon hasta ocho instrucciones en cola o usa Redirigir para solicitar la parada y dar prioridad a otra. Cada mensaje conserva sus permisos. Arrastra para reordenar, edita o cancela desde su menú. Enviar ahora lo coloca primero. Si la cola se pausa, revisa el último turno y los permisos antes de reanudarla.</p>
+            </details>
+            <details>
+                <summary>Actividad, preguntas y errores</summary>
+                <p>Despliega Trabajando o Completado para revisar comandos, resultados y fallos. Las preguntas aparecen sobre el mensaje. Elige una respuesta o escribe la tuya si está disponible. Antes de aprobar, revisa la acción y su alcance. Puedes rechazarla o pulsar M en la tarjeta para proponer un ajuste.</p>
+            </details>
+            <details>
+                <summary>Enlaces, código e imágenes</summary>
+                <p>Pasa el cursor por un enlace para ver su destino. En el borrador, usa Ctrl + clic o Cmd + clic para abrirlo. Los archivos verificados se abren en VS Code. Puedes copiar código, guardar parches compatibles, cargar imágenes externas y ampliar imágenes con un clic.</p>
+            </details>
+            <details>
+                <summary>Archivos modificados y diferencias</summary>
+                <p>Abre la lista de cambios sobre el mensaje para revisar archivos seguidos por Git al iniciar el turno. Ver cambios compara con HEAD y puede incluir ediciones previas. En turnos anteriores se usan capturas guardadas. Si hay una captura válida, puedes revertir un archivo y rehacer el cambio.</p>
+            </details>
+            <details>
+                <summary>Historial, búsqueda y exportación</summary>
+                <p>Vuelve al inicio para buscar chats del proyecto o de otros espacios y filtrar por fecha. Usa el menú del chat para renombrar, fijar, duplicar, archivar o eliminar. En una conversación, abre ⋯ para buscar texto o exportar a Markdown o JSON. Editar en una rama y Regenerar crean alternativas.</p>
+            </details>
+            <details>
+                <summary>Cambiar de proveedor o de espacio</summary>
+                <p>Al terminar el turno y vaciar la cola, abre ⋯. Cambiar de proveedor mantiene el chat. Continuar con otro agente prepara un resumen para revisar y enviar. Abrir en un worktree crea una rama y una carpeta desde HEAD en otra ventana. Los cambios sin confirmar quedan en la carpeta original.</p>
+            </details>
+            <details>
+                <summary>Cuota, créditos y límites</summary>
+                <p>El indicador superior muestra el porcentaje disponible más bajo de los periodos vigentes o el saldo de créditos. Pasa el cursor para ver cada periodo y su renovación. En Ajustes → Cuenta puedes consultar el plan. Si agotas la cuota, la cola se pausa. Si llenas el contexto, compacta la conversación.</p>
+            </details>
+            <details>
+                <summary>Idioma, avisos y recuperación</summary>
+                <p>En Ajustes → Preferencias elige idioma, avisos de Windows y guardado local. Guarda los cambios. El historial local permite recuperar borradores y colas pausadas. Si el envío tarda cinco segundos, Reintentar solicita cancelar el intento pendiente. Si perdiste la conexión durante una tarea, comprueba su resultado antes de repetirla.</p>
+            </details>
+        </div>
+    </dialog>
     <dialog id="settings" class="sidebar-dialog" aria-labelledby="setup-title">
         <div class="sidebar-dialog-header">
             <h1 id="setup-title">${icon("settings")}Ajustes de AI-CORE</h1>
@@ -1643,6 +1716,11 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     ${icon("lucide-triangle-alert")}
                     <div class="notice-copy" role="status"><strong id="chat-error-title">Aviso</strong><div id="chat-error-text" class="notice-description"></div></div>
                     <button id="chat-error-close" class="quiet notice-close" type="button" aria-label="Cerrar aviso" data-tooltip="Cerrar aviso">${icon("close")}</button>
+                </div>
+                <div id="connection-alert" class="composer-notice" hidden>
+                    ${icon("lucide-triangle-alert")}
+                    <strong class="notice-copy" role="alert">Problemas con la conexión</strong>
+                    <div class="notice-actions"><button id="retry-connection" class="quiet" type="button">Reintentar</button></div>
                 </div>
                 <button id="retry" class="secondary" type="button" hidden>${icon("refresh")}<span>Reintentar turno</span></button>
                 <section id="composer-file-review" class="composer-file-review" aria-label="Archivos modificados" hidden>

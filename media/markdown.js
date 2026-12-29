@@ -236,13 +236,20 @@ function renderReply(body, text, loadPreviews = true) {
 }
 
 const streamingContainers = new Set(['p', 'blockquote', 'ul', 'ol', 'li', 'pre', 'code',
-    'div', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
+    'div', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'strong', 'em', 'del',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 
-function updateStreamingReply(body, text) {
+function updateStreamingReply(body, text, loadPreviews = false) {
     const next = document.createElement('div');
     next.dataset.streamingDraft = '';
-    renderBlocks(next, text.split(/\r?\n/), false);
+    renderBlocks(next, text.split(/\r?\n/), loadPreviews);
     updateStreamingChildren(body, next);
+}
+
+function finalizeStreamingReply(reply) {
+    if (reply.finalText === reply.text) return;
+    updateStreamingReply(reply.body, reply.text, true);
+    reply.finalText = reply.text;
 }
 
 function updateStreamingChildren(body, next) {

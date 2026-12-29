@@ -434,6 +434,7 @@ class CopilotChat {
         let truncated = false;
         try {
             const capabilities = await this.initialize();
+            if (turn.pendingSendCancelled) return;
             if (images.length && !capabilities.promptCapabilities?.image) {
                 turn.rejected = true;
                 this.publish({ type: 'done', error: 'Esta versión de Copilot ACP no admite imágenes.' });
@@ -477,12 +478,14 @@ class CopilotChat {
             const prompt = images.map(url => ({ type: 'image', ...imageInput(url) }));
             const message = [!hadSession && instructions, !hadSession && prior, context, text].filter(Boolean).join('\n\n');
             if (message) prompt.unshift({ type: 'text', text: message });
+            turn.promptSent = true;
             this.publish({ type: 'sent', text, images, resumeId: session.sessionId });
             const result = await this.request('session/prompt', { sessionId: turn.sessionId, prompt }, 30 * 60 * 1000);
             truncated = ['max_tokens', 'max_turn_requests'].includes(result.stopReason);
             if (result.stopReason === 'cancelled') turn.stopped = true;
             if (result.stopReason === 'refusal') error = 'Copilot rechazó la solicitud.';
         } catch (failure) {
+            if (turn.pendingSendCancelled) return;
             if (!turn.stopped) limit = failure.limit;
             if (turn.stopped) turn.cancellationUnconfirmed = true;
             else error = this.closed ? 'Se perdió la conexión con Copilot CLI.' :
@@ -491,9 +494,17 @@ class CopilotChat {
         } finally {
             this.turn = undefined;
             this.active = false;
-            if (!turn.rejected) this.publish({ type: 'done', interrupted: !!turn.stopped,
+            if (turn.pendingSendCancelled) this.publish({ type: 'done', pendingSendCancelled: true });
+            else if (!turn.rejected) this.publish({ type: 'done', interrupted: !!turn.stopped,
                 cancellationUnconfirmed: turn.cancellationUnconfirmed, truncated, error, ...(limit && { limit }) });
         }
+    }
+
+    cancelPendingSend() {
+        if (!this.turn || this.turn.promptSent) return;
+        this.turn.pendingSendCancelled = true;
+        this.turn.stopped = true;
+        this.dispose();
     }
 
     interrupt() {

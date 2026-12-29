@@ -2,7 +2,7 @@
 
 The view title is **AI-CORE CHAT**. Inside the sidebar, the header shows the active provider name.
 
-The header reports the local history setting, in-progress saves and errors. The usage indicator uses the Lucide `circle-gauge` icon for quota and a coin for extra credits. The sidebar lists **Conversaciones relacionadas con el proyecto** above **Conversaciones globales**, with a shared search field. The filter button at the right end opens the sidebar dialog for the last activity date range. **Aplicar** confirms the range, and closing the dialog discards pending edits. The centered **Conversaciones archivadas** control below the two lists expands and collapses the archive. Chat card actions are available in the current project. A folder and a globe identify the two sections. Chat cards show relative time through 24 hours and a local date in `dd/mm/yyyy` after that. Horizontal rules separate the sections, and each chat card has its own border. The project and global sections group chat cards above their respective **Ver todos los chats** controls. Chat cards show the title, then badges for the provider, last activity and available statuses, then the preview. The provider badge shows the original provider after a switch. Global cards add the workspace after the shared badges. **Buscar en todos los espacios** opens a native VS Code picker from the global section.
+The header reports the local history setting, in-progress saves and errors. The usage indicator uses the Lucide `circle-gauge` icon for quota and credits. The sidebar lists **Conversaciones relacionadas con el proyecto** above **Conversaciones globales**, with a shared search field. The filter button at the right end opens the sidebar dialog for the last activity date range. **Aplicar** confirms the range, and closing the dialog discards pending edits. The centered **Conversaciones archivadas** control below the two lists expands and collapses the archive. Chat card actions are available in the current project. A folder and a globe identify the two sections. Chat cards show relative time through 24 hours and a local date in `dd/mm/yyyy` after that. Horizontal rules separate the sections, and each chat card has its own border. The project and global sections group chat cards above their respective **Ver todos los chats** controls. Chat cards show the title, then badges for the provider, last activity and available statuses, then the preview. The provider badge shows the original provider after a switch. Global cards add the workspace after the shared badges. **Buscar en todos los espacios** opens a native VS Code picker from the global section.
 
 - The toolbar has controls for new chat and settings. The active provider icon and name in the header open settings. The Copilot mark uses [VS Code Codicons](https://github.com/microsoft/vscode-codicons/blob/main/src/icons/copilot.svg) under its [license](https://github.com/microsoft/vscode-codicons/blob/main/LICENSE). It separates saved preferences from the active account and shows available quota alongside the account actions.
 - The sidebar opens on history, with search, an archive filter, conversation previews and a visible new-conversation action. The empty thread displays the [AI-CORE logo](../media/ai-core.svg). The Activity Bar uses a [thin outline icon](../media/ai-core-activity.svg) colored by the VS Code theme.
@@ -54,7 +54,9 @@ All user-facing UI text must render with correct UTF-8 accents, punctuation and
 symbols. Separate short labels and metadata with a middle dot surrounded by
 spaces (`·`). For example, write `Completado · 4 s` or
 `Actividad del turno · 5 pasos` when a view shows a step count. The current
-turn header shows the latest command and its icon on a separate line below the status.
+turn header spans the transcript content and shows the latest command and its
+icon on a separate line below the status. A successful turn shows a check before
+**Completado** and displays the elapsed time in the adjacent badge.
 
 When modifying the UI, review the rendered text for damaged accents, the
 replacement character, and question marks standing in for separators or other
@@ -87,8 +89,8 @@ Switch tabs with the arrow keys, Home or End. Draft preferences are retained
 until the dialog is saved or dismissed.
 
 
-The header shows a plain usage icon. A balance appears only when the active
-quota route uses extra credits and the balance is known. Hover or keyboard focus
+The header shows a plain usage icon beside the remaining percentage or credit
+balance for the active quota. Hover or keyboard focus
 shows the short, long and extra quota summary. Settings uses semantic quota
 colors, account badges, contextual permission warnings and a pending-changes
 label. Save is enabled only while a setting differs from its applied value.
