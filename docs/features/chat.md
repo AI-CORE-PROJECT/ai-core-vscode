@@ -70,6 +70,7 @@ The Codex selectors display the default model and reasoning effort when the App 
 - Questions, approvals, progress updates, interruptions and turns with outstanding subagents do not trigger completion alerts. The notification title shows the project folder name. The body shows the result, duration and available file and test counts. They omit message contents, file names and command output.
 - On Windows, AI-CORE sends one native notification under Visual Studio Code, including when the editor is in the foreground with **Activadas**. Select it to open the conversation at the start of the final answer for that prompt. Windows notification settings and Do Not Disturb control banner visibility. If a turn has no answer, the shortcut opens its summary.
 - The notification link contains a random identifier. AI-CORE keeps up to 64 destinations per workspace and saves them across sessions only when local history is enabled. The original conversation must still be available.
+- In the message field, press **↑** from the first line to recall earlier messages from the current chat. Press **↓** to move toward newer messages and recover your draft.
 - While a turn streams, keep drafting in the composer. Press **Enter** or select **Encolar** to add the message to the current conversation's queue. Queued instructions run one at a time after the preceding turn closes. Change the model or reasoning effort while a turn is running to use that choice on the next message you add to the queue. Each queued message retains its selection. The queue holds up to eight messages and stays in the sidebar session.
 - Use **Subir**, **Bajar**, **Editar** or **Cancelar** on a pending message. Editing changes its text and keeps its attachments. **Redirigir** puts the new instruction first and requests cancellation of the active turn. AI-CORE waits for the provider to close that turn before starting the next one.
 - Use **Parar cola** beside the queue count to hold upcoming messages while the active turn continues. Select **Reanudar cola** to resume automatic sending. A queued or redirected instruction starts a new turn with a transition in **Actividad del turno**.
@@ -142,7 +143,7 @@ periods. Codex reports usage in its primary and secondary rate-limit windows.
 Claude Code reports utilization in five-hour and seven-day windows. Copilot
 reports its premium or chat quota as a percentage or as used requests and an
 entitlement. Hover over or focus the badge to see the quota breakdown and reported
-reset times. Both the tooltip and the account panel show **Usado** and **Restante** for each measured period. The bar represents the remaining share. Its color warns when quota is low or exhausted.
+reset times. Both the tooltip and the account panel show **Restante** for each measured period. The bar represents the remaining share. Its color warns when quota is low or exhausted.
 
 Codex and Claude Code update the badge when their session reports quota changes.
 Codex and Copilot also refresh after a turn and every 30 seconds while the sidebar

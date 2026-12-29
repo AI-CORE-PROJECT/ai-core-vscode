@@ -1,5 +1,11 @@
 # Changes
 
+## 0.6.9
+
+- Recall previous messages from the current chat with Up and Down in the composer and recover the original draft.
+
+- Show remaining quota in both usage views, compact the active profile card, and keep the selected provider name and logo visible.
+
 ## 0.6.8
 
 - Use the same remaining credits label for plan and extra balances in the header.

@@ -1525,10 +1525,9 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <section class="settings-section settings-provider" aria-labelledby="provider-title">
                     <h2 id="provider-title"><label for="provider">Proveedor</label></h2>
                     <select id="provider">
-                        <button type="button"><selectedcontent></selectedcontent></button>
-                        <option value="codex">${icon("lucide-terminal")}<span>Codex</span></option>
-                        <option value="claude">${icon("lucide-sparkles")}<span>Claude Code</span></option>
-                        <option value="copilot">${icon("lucide-bot")}<span>GitHub Copilot</span></option>
+                        <button id="provider-selection" type="button">${icon("provider-" + providerId)}<span>${providers[providerId].name}</span></button>
+                        ${Object.entries(providers).map(([id, { name }]) =>
+                            `<option value="${id}"${id === providerId ? " selected" : ""}>${icon("provider-" + id)}<span>${name}</span></option>`).join("")}
                     </select>
                     <p id="account-selection-help" class="settings-help" hidden>Guarda los cambios para usar este proveedor en el chat.</p>
                 </section>

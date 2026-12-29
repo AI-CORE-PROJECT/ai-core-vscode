@@ -153,9 +153,10 @@ async function chat(provider) {
         updateQuotaBadge([{ kind: 'short', usedPercent: 14 }, { kind: 'long', usedPercent: 26 }, wallet], true, provider);
         check(!usage.hidden && !get('quota-badge-count').hidden && get('quota-badge-count').textContent === '74% Restante' &&
             usage.querySelector('use').getAttribute('href') === '#icon-lucide-circle-gauge' &&
-            get('quota-tooltip').textContent.includes('Usado 14% · Restante 86%'), 'header shows the binding quota and hover retains both windows');
+            [...get('quota-tooltip').querySelectorAll('.quota-preview-value')].map(value => value.textContent).join('|') ===
+                'Restante 86%|Restante 74%|Restante 42 créditos', 'header shows the binding quota and hover shows remaining balances');
         renderQuota({ windows: [{ kind: 'short', usedPercent: 39 }] });
-        check(get('usage-windows').querySelector('.quota-preview-value').textContent === 'Usado 39% · Restante 61%',
+        check(get('usage-windows').querySelector('.quota-preview-value').textContent === 'Restante 61%',
             'profile uses the same quota labels as the tooltip');
         const quotaTrack = get('usage-windows').querySelector('.quota-preview-bar');
         check(quotaTrack.offsetHeight === 5 && quotaTrack.offsetWidth === quotaTrack.parentElement.clientWidth &&
@@ -177,7 +178,8 @@ async function chat(provider) {
         const planRect = get('profile-plan').getBoundingClientRect();
         const logoutRect = get('logout').getBoundingClientRect();
         check(Math.abs(planRect.top + planRect.bottom - logoutRect.top - logoutRect.bottom) < 2 &&
-            logoutRect.right > accountCard.getBoundingClientRect().right - 18, 'aligned profile footer');
+            logoutRect.right > accountCard.getBoundingClientRect().right - 18 &&
+            getComputedStyle(get('profile-plan').parentElement).marginTop === '5px', 'compact and aligned profile footer');
         settingsDialog.style.width = '240px';
         check(!get('profile-active').hidden && accountCard.contains(get('profile-plan')) &&
             get('profile-plan').textContent === 'Plus' && get('profile-status').dataset.status === 'connected' &&
@@ -185,11 +187,10 @@ async function chat(provider) {
             'active account card with a uniform border');
         const providerSelect = get('provider');
         if (CSS.supports('appearance', 'base-select')) {
-            checkIconRows(providerSelect, 'selectedcontent', 1);
-            check(providerSelect.querySelector('selectedcontent span').textContent === providerSelect.selectedOptions[0].textContent,
-                'selected provider displays the current label');
-            check([...providerSelect.options].every(option => option.querySelector('svg') && option.querySelector('span')),
-                'provider options retain their icon and label after rendering');
+            checkIconRows(providerSelect, '#provider-selection', 1);
+            check([...providerSelect.options].every(option =>
+                option.querySelector('use').getAttribute('href') === '#icon-provider-' + option.value),
+                'provider options display their brand icons');
         }
         providerSelect.value = provider === 'codex' ? 'claude' : 'codex';
         providerSelect.dispatchEvent(new Event('change', { bubbles: true }));
@@ -198,6 +199,13 @@ async function chat(provider) {
         for (const id of ['codex', 'claude', 'copilot'].filter(id => id !== provider)) {
             providerSelect.value = id;
             providerSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            if (CSS.supports('appearance', 'base-select')) {
+                const selection = get('provider-selection');
+                check(selection.querySelector('span').textContent === providerSelect.selectedOptions[0].textContent &&
+                    selection.querySelector('use').getAttribute('href') === '#icon-provider-' + id &&
+                    selection.querySelector('span').getBoundingClientRect().width > 0,
+                    'selected provider displays its visible name and brand icon for ' + id);
+            }
             send({ type: 'account-preview', provider: id, status: id === 'copilot' ? 'manual' : 'signedOut' });
             const login = get('login');
             check(!login.hidden && !login.disabled &&
@@ -305,6 +313,19 @@ async function chat(provider) {
         check(get('history-save-status').textContent === 'Historial activado', 'history status clears after saving');
         send({ type: 'global-history-open', id });
         check(input.value === draft.text, 'draft');
+        const historyRecords = currentEntry().records;
+        historyRecords.unshift({ role: 'user', text: 'Previous sample' });
+        const draftArrow = key => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        input.setSelectionRange(2, 2);
+        draftArrow('ArrowUp');
+        check(input.value === 'test', 'up recalls the latest user message');
+        draftArrow('ArrowUp');
+        check(input.value === 'Previous sample', 'up recalls the previous user message');
+        draftArrow('ArrowDown');
+        check(input.value === 'test', 'down recalls the next user message');
+        draftArrow('ArrowDown');
+        check(input.value === draft.text && input.selectionStart === 2, 'down restores the original draft and caret');
+        historyRecords.shift();
         for (let reopen = 0; reopen < 2; reopen++) {
             const photoButton = transcript.querySelector('.user-message .image-zoom-trigger');
             check(photoButton?.querySelector('img')?.src === photo, 'restored photo in the transcript');

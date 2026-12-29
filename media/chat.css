@@ -1591,9 +1591,6 @@ button.activity-copy:has(.ui-icon) {
 #profile-active .ui-icon { color: var(--vscode-testing-iconPassed, #309773); }
 #profile-account { margin-top: 6px; }
 .profile-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; }
-.profile-summary:has(#profile-active:not([hidden])) .profile-badges:has([data-status="connected"]) {
-    margin-top: 3.5em;
-}
 #profile-plan, #profile-status {
     display: inline-flex;
     align-items: center;
@@ -2018,12 +2015,14 @@ body.vscode-dark .history-date-fields input { color-scheme: dark; }
         overflow-wrap: anywhere;
     }
 
-    #provider option, #provider selectedcontent {
+    #provider option, #provider-selection {
         display: flex;
         align-items: center;
         gap: 7px;
     }
 
+    #provider-selection { min-width: 0; }
+    #provider-selection span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     #provider .ui-icon { flex: none; width: 15px; height: 15px; }
     #provider option::checkmark { order: 1; margin-inline-start: auto; }
 

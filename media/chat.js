@@ -188,15 +188,10 @@ function appendQuotaUsage(container, row, now) {
         const counts = Number.isFinite(row.used) && Number.isFinite(row.limit);
         const unit = !row.label && (row.unit === 'credits' || Number.isFinite(row.balance)) ? uiText(' créditos') : '';
         const balance = Number.isFinite(row.balance) ? row.balance : counts ? Math.max(0, row.limit - row.used) : null;
-        function measure(label, amount, percent) {
-            if (amount === null && percent === null) return;
-            const share = percent === null ? '' : quotaNumber.format(percent) + '%';
-            const text = amount === null ? share : quotaNumber.format(amount) + unit + (share ? ' (' + share + ')' : '');
-            parts.push(label + ' ' + text);
-        }
-        measure(uiText('Usado'), counts ? row.used : null, quotaPercent(row));
-        measure(uiText('Restante'), balance, remaining);
-        if (!parts.length) parts.push(row.available ? uiText('Disponible') : row.available === false ? uiText('Agotado') : uiText('Sin datos'));
+        const share = remaining === null ? '' : quotaNumber.format(remaining) + '%';
+        const text = balance === null ? share : quotaNumber.format(balance) + unit + (share ? ' (' + share + ')' : '');
+        parts.push(text ? uiText('Restante') + ' ' + text :
+            row.available ? uiText('Disponible') : row.available === false ? uiText('Agotado') : uiText('Sin datos'));
     }
     if (row?.label) parts.push(row.label);
     value.textContent = parts.join(' · ');
@@ -495,7 +490,12 @@ function renderAccount() {
     const data = accountProfiles.get(id) ?? { status: 'loading' };
     const [label, description] = statuses()[data.status] ?? statuses().error;
     for (const option of provider.options) {
-        option.querySelector('span').textContent = providerLabels.get(option.value) + (option.value === appliedProvider ? uiText(' (activo)') : '');
+        (option.querySelector('span') ?? option).textContent = providerLabels.get(option.value) + (option.value === appliedProvider ? uiText(' (activo)') : '');
+    }
+    const selection = get('provider-selection');
+    if (selection) {
+        selection.querySelector('use').setAttribute('href', '#icon-provider-' + id);
+        selection.querySelector('span').textContent = provider.selectedOptions[0].textContent;
     }
     get('profile-provider').replaceChildren(icon('provider-' + id), providerLabels.get(id));
     const apiBilling = data.apiBilling;
@@ -543,6 +543,7 @@ window.addEventListener('message', ({ data }) => {
 
 const form = get('composer');
 const input = get('message');
+let promptHistory;
 const transcript = get('transcript');
 const chatError = get('chat-error');
 const model = get('model');
@@ -2169,6 +2170,7 @@ function openConversation(id, removing = false, targetTurn) {
     renderPermissions();
     permissionsPanel.hidePopover();
     const draft = drafts.get(id);
+    promptHistory = undefined;
     input.value = draft?.text ?? '';
     attachments = draft?.attachments ?? [];
     fileContext = draft?.files ?? [];
@@ -2847,9 +2849,38 @@ function showProviderPermissions(id, name, connected, relocalize = false) {
 }
 
 initCommands();
-input.addEventListener('input', updateControls);
+input.addEventListener('input', () => {
+    promptHistory = undefined;
+    updateControls();
+});
 input.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        if (input.disabled || input.readOnly || input.selectionStart !== input.selectionEnd ||
+            event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+            get('command-menu').matches(':popover-open')) return;
+        const older = event.key === 'ArrowUp';
+        const caret = input.selectionStart;
+        if (!promptHistory) {
+            if (!older || input.value.slice(0, caret).includes('\n')) return;
+            const messages = currentEntry()?.records
+                .filter(record => record.role === 'user' && record.text?.trim())
+                .map(record => record.text);
+            if (!messages?.length) return;
+            promptHistory = { messages, index: messages.length, draft: input.value, caret };
+        }
+        event.preventDefault();
+        const history = promptHistory;
+        history.index = Math.max(0, history.index + (older ? -1 : 1));
+        const restoring = history.index === history.messages.length;
+        input.value = restoring ? history.draft : history.messages[history.index];
+        const position = restoring ? history.caret : input.value.length;
+        input.setSelectionRange(position, position);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (!restoring) promptHistory = history;
+        return;
+    }
+    if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     form.requestSubmit();
 });
@@ -2902,6 +2933,7 @@ function submitComposer(action = 'send') {
         model: action === 'send' && activeProvider !== 'copilot' ? model.value : selectedModel()?.model ?? model.value,
         effort: effort.value, permissionMode: selectedPermission(id),
     };
+    promptHistory = undefined;
     input.value = '';
     attachments = [];
     fileContext = [];
