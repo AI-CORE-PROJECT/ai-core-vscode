@@ -45,6 +45,9 @@ function createInteractions(publish, onWaiting = () => {}) {
             if (claude) result[q.question] = values.join(', ');
             else result[items[i].id] = { answers: values };
         }
+        const text = response.answers.filter((_, i) => !questions[i].secret)
+            .map(values => values.join(', ')).join('\n');
+        if (text) publish({ type: 'interaction-reply', text });
         return result;
     }
     async function codex(method, params, changes, signal) {

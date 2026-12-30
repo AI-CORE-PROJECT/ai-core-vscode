@@ -98,6 +98,8 @@ function showInteraction(relocalize = false) {
                 }
                 if (busy && request.live) {
                     request.sent = true;
+                    request.replyText = response.answers.map(values => values.join(', ')).join('\n');
+                    request.promptId = activeTurnId;
                     for (const control of card.querySelectorAll('button,input')) control.disabled = true;
                     vscode.postMessage({ type: 'async-answer', id: request.id, turn: request.turn, text });
                     return;
@@ -367,8 +369,12 @@ function initNotices() {
         } else if (data.type === 'async-answer-result') {
             const request = asyncQuestions.get(data.id);
             if (!request) return;
-            if (data.ok) asyncQuestions.delete(data.id);
-            else {
+            if (data.ok) {
+                asyncQuestions.delete(data.id);
+                if (request.chat === turnConversation && request.promptId === activeTurnId) {
+                    appendInteractionReply(request.replyText);
+                }
+            } else {
                 request.sent = false;
                 if (request.chat === conversation) showError('No se confirmó la respuesta. Revisa el turno antes de volver a enviarla.');
                 const card = get('interaction-card');

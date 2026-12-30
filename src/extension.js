@@ -720,7 +720,87 @@ function activate(context) {
                 const coreUpdatePoll = setInterval(() => {
                     if (view.visible) void checkCoreUpdate();
                 }, 15 * 60 * 1000);
+                const speechRoot = join(context.globalStorageUri.fsPath, 'whisper');
+                let preparingSpeech = false;
+                async function prepareSpeech(quality) {
+                    if (preparingSpeech) return;
+                    preparingSpeech = true;
+                    try {
+                        const accept = uiText('Descargar');
+                        const answer = await vscode.window.showInformationMessage(
+                            uiText('¿Descargar Whisper y el modelo local? Requiere Python 3.13.') + ' (' + quality + ')',
+                            { modal: true }, accept);
+                        if (answer !== accept) return;
+                        const python = await vscode.window.withProgress({
+                            location: vscode.ProgressLocation.Notification, title: uiText('Preparando Whisper local…')
+                        }, () => dictation.prepare(speechRoot, quality));
+                        await context.globalState.update('whisper.' + quality, python);
+                        vscode.window.showInformationMessage(uiText('Whisper listo. Pulsa el micrófono para dictar.'));
+                    } catch {
+                        vscode.window.showErrorMessage(uiText('No se pudo preparar Whisper. Comprueba Python 3.13 y la conexión.'));
+                    } finally { preparingSpeech = false; }
+                }
+                let microphone;
+                function cancelDictation() {
+                    microphone?.kill();
+                    microphone = undefined;
+                }
                 const messages = view.webview.onDidReceiveMessage(async message => {
+                    if (message?.type === 'microphones' && process.platform === 'win32' && !vscode.env.remoteName) {
+                        const devices = await require('./dictation').devices();
+                        publish({ type: 'microphones', devices, selected: context.globalState.get('microphone', '') });
+                        return;
+                    }
+                    if (message?.type === 'prepare-whisper' && process.platform === 'win32' && !vscode.env.remoteName) {
+                        try {
+                            await prepareSpeech(dictation.preferences(message.settings).quality);
+                        } finally {
+                            publish({ type: 'whisper-setup-ended' });
+                        }
+                        return;
+                    }
+                    if (message?.type === 'save-dictation') {
+                        const speech = dictation.preferences(message.settings);
+                        await context.globalState.update('dictation', speech);
+                        if (speech.engine === 'whisper' && !context.globalState.get('whisper.' + speech.quality)) {
+                            await prepareSpeech(speech.quality);
+                        }
+                        return;
+                    }
+                    if (message?.type === 'save-microphone-key') {
+                        if (message.key === '' || microphoneKeys.includes(message.key)) {
+                            await context.globalState.update('microphoneKey', message.key);
+                        }
+                        return;
+                    }
+                    if (message?.type === 'save-microphone' && typeof message.id === 'string') {
+                        await context.globalState.update('microphone', message.id);
+                        return;
+                    }
+                    if (message?.type === 'stop-dictation') {
+                        microphone?.stop();
+                        return;
+                    }
+                    if (message?.type === 'dictate') {
+                        cancelDictation();
+                        if (process.platform !== "win32" || vscode.env.remoteName ||
+                            !view.visible || !Number.isSafeInteger(message.request)) return;
+                        const speech = dictation.preferences(context.globalState.get('dictation'));
+                        const python = context.globalState.get('whisper.' + speech.quality);
+                        if (speech.engine === 'whisper' && (!python || !existsSync(python) || !existsSync(speechRoot))) {
+                            publish({ type: 'dictation', request: message.request, status: 'cancelled' });
+                            await prepareSpeech(speech.quality);
+                            return;
+                        }
+                        const child = dictation.listen((status, text) => {
+                            if (microphone !== child) return;
+                            if (status === 'finished' || status === 'error') microphone = undefined;
+                            publish({ type: 'dictation', request: message.request, status, text });
+                        }, context.globalState.get('microphone', ''), speech.engine === 'whisper'
+                            ? { ...speech, python, root: speechRoot } : undefined);
+                        microphone = child;
+                        return;
+                    }
                     const chat = chats.get(selected);
                     if (message?.type === 'check-core-update') {
                         await checkCoreUpdate();
@@ -1323,10 +1403,12 @@ function activate(context) {
                 historyReady = false;
                 const visibility = view.onDidChangeVisibility(() => {
                     if (view.visible) publish({ type: 'interface-language', ...locale });
+                    else cancelDictation();
                 });
                 view.webview.html = render(css, script, logo, nonce, view.webview.cspSource, selected,
-                    [view.webview.asWebviewUri(mathScript), ...['language.js', 'file-icons.js', 'session.js', 'context.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name)))], locale.language, locale.preference, isHistoryEnabled());
+                    [view.webview.asWebviewUri(mathScript), ...['language.js', 'file-icons.js', 'session.js', 'context.js', 'automatic-model.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name)))], locale.language, locale.preference, isHistoryEnabled(), context.globalState.get('microphoneKey', 'F9'), dictation.preferences(context.globalState.get('dictation')));
                 view.onDidDispose(() => {
+                    cancelDictation();
                     visibility.dispose();
                     if (languageView === view.webview) languageView = undefined;
                     historyReady = false;
@@ -1350,7 +1432,11 @@ function activate(context) {
     if (indexedWorkspace) void receiveHistoryRequest();
 }
 
-function render(css, script, logo, nonce, source, providerId, modules = [], language = 'es', preference = language, historyEnabled = true) {
+const dictation = require('./dictation');
+const speechIcons = { engine: 'lucide-sliders-horizontal', language: 'lucide-languages', quality: 'lucide-circle-gauge' };
+const microphoneKeys = Array.from({ length: 12 }, (_, i) => 'F' + (i + 1));
+
+function render(css, script, logo, nonce, source, providerId, modules = [], language = 'es', preference = language, historyEnabled = true, microphoneKey = 'F9', speech = dictation.preferences()) {
     const icon = name => `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"/></svg>`;
     return `<!doctype html>
 <html lang="${language}" data-language-preference="${preference}">
@@ -1386,6 +1472,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-compose" viewBox="0 0 24 24"><path d="M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="m10 14 1-4L19 2l3 3-8 8z"/></symbol>
         <symbol id="icon-settings" viewBox="0 0 24 24"><path d="m10 3-.8 2.4-2 .9-2.4-.7-2 3.4 1.8 1.8v2.4l-1.8 1.8 2 3.4 2.4-.7 2 .9.8 2.4h4l.8-2.4 2-.9 2.4.7 2-3.4-1.8-1.8v-2.4l1.8-1.8-2-3.4-2.4.7-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></symbol>
         <symbol id="icon-profile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="9" r="3"/><path d="M5.5 18c1-5 12-5 13 0"/></symbol>
+        <symbol id="icon-microphone" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></symbol>
         <symbol id="icon-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6 9h1m4.5 0h1M17 9h1M6 13h1m4.5 0h1m4.5 0h1M8 16h8"/></symbol>
         <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5m5-.3a8 8 0 1 0 .1 4.7"/></symbol>
         <symbol id="icon-provider-codex" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M20 12C20 7.58172 16.4183 4 12 4C7.58172 4 4 7.58172 4 12C4 16.4183 7.58172 20 12 20C16.4183 20 20 16.4183 20 12ZM16 13.5C16.5523 13.5 17 13.9477 17 14.5C17 15.0523 16.5523 15.5 16 15.5H13C12.4477 15.5 12 15.0523 12 14.5C12 13.9477 12.4477 13.5 13 13.5H16ZM7.98535 8.64258C8.42937 8.37617 8.99745 8.49427 9.30078 8.90039L9.35742 8.98535L10.8574 11.4854L10.9199 11.6074C11.0269 11.858 11.0269 12.142 10.9199 12.3926L10.8574 12.5146L9.35742 15.0146C9.07324 15.4881 8.45888 15.6415 7.98535 15.3574C7.51188 15.0732 7.35846 14.4589 7.64258 13.9854L8.83301 12L7.64258 10.0146L7.59473 9.92383C7.37931 9.46516 7.54152 8.90898 7.98535 8.64258ZM22 12C22 17.5228 17.5228 22 12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12Z"/></symbol>
@@ -1636,7 +1723,31 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     </div>
                     <button id="keybindings" class="quiet popup-row preference-shortcuts" type="button">${icon("keyboard")}Atajos de teclado</button>
                 </section>
-                <section class="settings-section" aria-labelledby="preferences-permissions">
+                <section class="settings-section" aria-labelledby="preferences-dictation" ${process.platform === 'win32' && !vscode.env.remoteName ? '' : 'hidden'}>
+                    <h2 id="preferences-dictation">${icon("lucide-activity")} Dictado</h2>
+                    <div class="preference-permission">
+                        <label for="microphone-input">${icon("microphone")}Micrófono de entrada</label>
+                        <select id="microphone-input" disabled></select>
+                    </div>
+                    <div class="preference-permission">
+                        <label for="microphone-key">${icon("keyboard")}Tecla del micrófono</label>
+                        <select id="microphone-key">
+                            <option value="">Sin atajo</option>
+                            ${microphoneKeys.map(key => '<option' + (key === microphoneKey ? ' selected' : '') + '>' + key + '</option>').join('')}
+                        </select>
+                    </div>
+                    ${Object.entries(dictation.options).map(([key, [title, choices]]) => `
+                    <div class="preference-permission" ${key === 'engine' ? '' : 'hidden'}>
+                        <label for="speech-${key}">${icon(speechIcons[key])}${title}</label>
+                        <select id="speech-${key}">${Object.entries(choices).map(([id, label]) =>
+                            `<option value="${id}"${speech[key] === id ? ' selected' : ''}>${label}</option>`).join('')}</select>
+                    </div>`).join('')}
+                    <div id="speech-setup" class="preference-permission" hidden>
+                        <p class="settings-help">Prepara el modelo seleccionado para dictar sin conexión. Guarda los cambios para usarlo.</p>
+                        <button id="prepare-whisper" type="button" class="secondary">${icon("lucide-download")}Preparar Whisper</button>
+                    </div>
+                </section>
+                <section class="settings-section agent-permissions" aria-labelledby="preferences-permissions">
                     <h2 id="preferences-permissions">${icon("shield")} Permisos por agente</h2>
                     <div class="preference-permission">
                         <label for="approval-codex">${icon("provider-codex")}Codex <span class="visually-hidden">Aprobaci&#243;n predeterminada</span></label>
@@ -1861,6 +1972,15 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                         <div class="composer-actions">
                             <button id="enqueue" class="quiet composer-secondary" type="button" aria-label="Encolar" data-tooltip="Enviar este mensaje cuando le toque en la cola" hidden>${icon("clock")}</button>
                             <button id="steer" class="quiet composer-secondary" type="button" aria-label="Redirigir" data-tooltip="Detener el turno activo y enviar este mensaje al terminar" hidden>${icon("send")}</button>
+                            <button id="dictate" class="quiet" type="button" aria-label="Dictar mensaje" data-tooltip="Dictar mensaje" aria-pressed="false" ${process.platform === 'win32' && !vscode.env.remoteName ? '' : 'hidden'}>
+                                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                                    <rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/>
+                                </svg>
+                                <svg class="ui-icon waveform" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M2 9v6M6 4v16M10 7v10M14 9v6M18 5v14M22 9v6"/>
+                                </svg>
+                                <span>Escuchando</span>
+                            </button>
                             <button id="send" class="send" type="submit" aria-label="Enviar" data-tooltip="Enviar el mensaje" disabled>${icon("send")}</button>
                             <button id="stop" class="send" type="button" aria-label="Detener turno" data-tooltip="Detener la respuesta en curso" hidden>${icon("stop")}</button>
                         </div>

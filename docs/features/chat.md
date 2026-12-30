@@ -3,6 +3,33 @@
 Open **Ayuda** with the question mark beside Settings. Search by topic or expand
 a section to read instructions. Close the dialog with the cross or Escape.
 
+## Dictation
+
+Press F9 in the chat to start or stop dictation without sending. In **Preferencias → Dictado**,
+choose F1 through F12 or **Sin atajo** under **Tecla del micrófono** and save.
+The shortcut leaves editor keys and modified key combinations unchanged.
+
+In a local Windows window, select **Dictar mensaje** to the left of Send.
+Choose **Micrófono de entrada** in **Preferencias → Dictado**
+and save to use that device on the next dictation. The default follows Windows.
+
+Choose Whisper (default) or Windows under **Motor de reconocimiento**.
+Whisper starts with Spanish and balanced quality. Choose automatic detection
+or a language independently of the interface. Fast, balanced and highest use
+tiny, base and small respectively. Windows uses its installed recognizer.
+Select **Preparar Whisper** to prepare the chosen quality without opening the
+microphone. Save to apply the settings. If setup is still needed, saving or
+first use prompts for the download from PyPI and Hugging Face.
+The Windows Python launcher and Python 3.13 are required for Whisper. Press the
+microphone again after setup. Audio stays in memory and recognition runs offline
+on the CPU. Only the submitted draft goes to the chat provider.
+
+The recognizer updates provisional words at the cursor or selection
+and replaces them with the confirmed phrase. Pauses
+leave dictation active. Select **Escuchando** to stop and keep editing, or
+press Enter to stop and send after the final phrase. Switching chats or
+hiding the panel cancels listening.
+
 ## Update AI-CORE
 
 The download button between **Ayuda** and **Ajustes** appears when the branch
@@ -69,6 +96,10 @@ The message field grows as you type. Attachments and permissions sit on the left
 
 The Codex selectors display the default model and reasoning effort when the App Server reports them.
 
+During a turn, the picker shows **Auto ( MODEL EFFORT )** for a known automatic
+selection. The effort is the model's reported default or the localized
+label for Default when the provider omits the level. If the provider keeps its choice private, the label stays **Automático**.
+
 **Automático** is the initial model selection. It uses the provider's Auto option
 when the session advertises one. Otherwise, it can pick a lighter model for a
 short explanation, summary or translation, and prefers the provider's default
@@ -89,7 +120,7 @@ manually, and the extension remembers that choice for the provider.
 - On Windows, AI-CORE sends one native notification under Visual Studio Code, including when the editor is in the foreground with **Activadas**. Select it to open the conversation at the start of the final answer for that prompt. Windows notification settings and Do Not Disturb control banner visibility. If a turn has no answer, the shortcut opens its summary.
 - The notification link contains a random identifier. AI-CORE keeps up to 64 destinations per workspace and saves them across sessions only when local history is enabled. The original conversation must still be available.
 - In the message field, press **↑** from the first line to recall earlier messages from the current chat. Press **↓** to move toward newer messages and recover your draft.
-- While a turn streams, keep drafting in the composer. Press **Enter** or select **Encolar** to add the message to the current conversation's queue. Queued instructions run one at a time after the preceding turn closes. Change the model or reasoning effort while a turn is running to use that choice on the next message you add to the queue. Each queued message retains its selection. The queue holds up to eight messages and stays in the sidebar session.
+- While a turn streams, keep drafting in the composer. Press **Enter** or select **Encolar** to add the message to the current conversation's queue. Queued instructions run one at a time after the preceding turn closes. Change the model or reasoning effort while a turn is running to use that choice on the next message you add to the queue. Each queued message retains its selection. In automatic mode the queue shows the model chosen for each message from the current catalog. Editing the message can change the choice. If the provider decides later, the chip stays **Automático**. The queue holds up to eight messages and stays in the sidebar session.
 - Use **Subir**, **Bajar**, **Editar** or **Cancelar** on a pending message. Editing changes its text and keeps its attachments. **Redirigir** puts the new instruction first and requests cancellation of the active turn. AI-CORE waits for the provider to close that turn before starting the next one.
 - Use **Parar cola** beside the queue count to hold upcoming messages while the active turn continues. Select **Reanudar cola** to resume automatic sending. A queued or redirected instruction starts a new turn with a transition in **Actividad del turno**.
 - At the end of a turn, the transcript follows the latest result when you are already near the bottom. If the conversation finished in the background, it opens at the latest result.
@@ -195,6 +226,11 @@ can reopen the affected group.
 AI-CORE presents supported approvals in the chat above the composer. Review the command, network scope or proposed changes before allowing the request. Permission grants in Codex are limited to the requested turn. Other supported actions use a single approval. Stopping a turn clears pending requests.
 
 ## Questions and usage limits
+
+Answers submitted during a turn appear as user messages in the transcript
+without starting another turn. Multiple choices share one line and each
+question gets its own line. Secret answers, approvals and cancellations
+stay out of the transcript.
 
 The chat automatically brings a pending question or approval request into view when it appears in the current conversation or when you open its conversation.
 

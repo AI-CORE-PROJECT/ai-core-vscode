@@ -656,6 +656,10 @@ section.history-section {
     border: 1px solid var(--border-subtle); border-radius: 4px;
     background: var(--vscode-input-background); color: var(--vscode-input-foreground);
 }
+.notice-body fieldset > input:focus {
+    outline: 1px solid var(--vscode-focusBorder, currentColor);
+    outline-offset: -1px;
+}
 .notice-actions { flex-wrap: wrap; justify-content: flex-end; gap: 3px; margin-top: 7px; }
 .notice-actions button { padding: 4px 6px; font-size: .93em; min-height: 26px; }
 .notice-actions button:enabled:hover { background: var(--vscode-toolbar-hoverBackground, var(--surface-muted)); }
@@ -866,11 +870,37 @@ textarea { margin: 0; resize: vertical; min-height: 42px; max-height: 28vh; bord
     border-radius: 6px;
 }
 .composer-secondary .ui-icon { width: 16px; height: 16px; }
-.send {
+#dictate, .composer-actions .send {
+    flex: none;
+    display: grid;
+    place-items: center;
     width: 30px;
     height: 30px;
     padding: 0;
+    border: 0;
     border-radius: 50%;
+}
+#dictate[aria-pressed="false"] :is(.waveform, span),
+#dictate[aria-pressed="true"] svg:first-child { display: none; }
+#dictate[aria-pressed="true"] {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: auto;
+    padding: 0 14px 0 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--vscode-foreground) 10%, var(--vscode-editor-background));
+    color: var(--vscode-foreground);
+}
+#dictate .waveform { width: 20px; height: 20px; }
+@media (max-width: 420px) {
+    .composer-controls:has(#dictate[aria-pressed="true"]) {
+        grid-template-areas: "attach permissions models models" "actions actions actions actions";
+        grid-template-columns: auto minmax(0, 1fr) minmax(0, 2fr) 0;
+    }
+    .composer-actions:has(#dictate[aria-pressed="true"]) { justify-content: flex-end; }
+}
+.send {
     background: var(--chat-accent);
 }
 #send.turn-finished:disabled { opacity: 1; }
@@ -1360,7 +1390,19 @@ button.activity-copy:has(.ui-icon) {
     grid-template-rows: auto minmax(0, 1fr);
 }
 #help-dialog[open] { grid-template-rows: auto auto minmax(0, 1fr); }
-#help-search { margin: 14px; min-width: 0; width: auto; padding: 8px; border-radius: 4px; }
+#help-search {
+    margin: 14px;
+    min-width: 0;
+    width: auto;
+    padding: 8px;
+    font: inherit;
+    background: var(--vscode-input-background, var(--surface-muted));
+    color: var(--vscode-input-foreground, var(--text-primary));
+    border: 1px solid var(--vscode-input-border, var(--border-subtle));
+    border-radius: 4px;
+}
+#help-search::placeholder { color: var(--vscode-input-placeholderForeground, var(--text-secondary)); }
+:is(.vscode-dark, .vscode-high-contrast) #help-search { color-scheme: dark; }
 #help-topics { padding: 0 14px 18px; }
 #help-topics details { border-bottom: 1px solid var(--border-subtle); }
 #help-topics summary {
@@ -1456,6 +1498,15 @@ body.vscode-light #settings { background: white; }
     background: transparent;
 }
 .settings-section h2 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 1em; }
+#settings-preferences h2 {
+    margin-bottom: 10px;
+    font-size: 1.15em;
+    font-weight: 650;
+    gap: 8px;
+}
+#settings-preferences h2 .ui-icon { width: 17px; height: 17px; }
+#settings-preferences label .ui-icon { width: 14px; height: 14px; }
+#prepare-whisper { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .settings-section select { min-width: 0; margin-top: 0; }
 .settings-provider .settings-help { margin: 6px 0 0; }
 .preference-row {
@@ -1506,7 +1557,10 @@ body.vscode-light #settings { background: white; }
 .settings-switch:disabled { opacity: .6; cursor: default; }
 .preference-shortcuts { width: 100%; margin-top: 3px; }
 .preference-permission { display: grid; gap: 4px; padding-block: 7px; }
-.preference-permission + .preference-permission { border-top: 1px solid var(--border-subtle); }
+#settings-preferences > section:not(.agent-permissions) .preference-permission + .preference-permission {
+    border-top: 1px solid var(--border-subtle);
+}
+.agent-permissions .preference-permission + .preference-permission { margin-top: 10px; }
 .preference-permission :is(.settings-help, .permission-warning) { margin: 0; }
 #settings-cancel { border: 1px solid var(--border-subtle); }
 .quota-alert { position: relative; flex: none; }
@@ -1758,7 +1812,7 @@ body.vscode-light #settings { background: white; }
     padding: 0;
     border-radius: 7px;
 }
-.toolbar .ui-icon, #attach .ui-icon, .send .ui-icon { width: 16px; height: 16px; }
+.toolbar .ui-icon, #attach .ui-icon, #dictate .ui-icon, .send .ui-icon { width: 16px; height: 16px; }
 .copy-reply { display: inline-flex; align-items: center; gap: 5px; }
 
 #history-search {

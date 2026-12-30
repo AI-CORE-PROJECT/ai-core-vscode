@@ -47,6 +47,18 @@ const settings = get('settings');
 const provider = get('provider');
 const saveHistorySetting = get('save-history');
 const notificationsSetting = get('turn-notifications');
+const microphoneInput = get('microphone-input');
+const microphoneKey = get('microphone-key');
+const speechFields = Object.fromEntries(['engine', 'language', 'quality'].map(key => [key, get('speech-' + key)]));
+function speechSettings() {
+    return Object.fromEntries(Object.entries(speechFields).map(([key, field]) => [key, field.value]));
+}
+let appliedSpeech = speechSettings();
+function speechChanged() {
+    return Object.entries(speechFields).some(([key, field]) => field.value !== appliedSpeech[key]);
+}
+let appliedMicrophoneKey = microphoneKey.value;
+let selectedMicrophone = '';
 const languageSetting = get('interface-language');
 let languagePreference = document.documentElement.dataset.languagePreference;
 let appliedProvider = provider.value;
@@ -364,7 +376,11 @@ function refreshSettingsForm() {
     }[notificationsSetting.value]);
     const approvalChanged = [...approvalSettings].some(([id, field]) =>
         !field.disabled && field.value !== defaultApprovals?.[id]);
-    const dirty = languageSetting.value !== languagePreference || approvalChanged || (!busy && !submitting && provider.value !== appliedProvider) ||
+    const hideWhisper = get('preferences-dictation').parentElement.hidden || speechFields.engine.value !== 'whisper';
+    get('speech-setup').hidden = hideWhisper;
+    speechFields.language.parentElement.hidden = speechFields.quality.parentElement.hidden = hideWhisper;
+    const dirty = speechChanged() || microphoneKey.value !== appliedMicrophoneKey || (!microphoneInput.disabled && microphoneInput.value !== selectedMicrophone) ||
+        languageSetting.value !== languagePreference || approvalChanged || (!busy && !submitting && provider.value !== appliedProvider) ||
         (!saveHistorySetting.disabled && saveHistorySetting.checked !== historyPersistent) ||
         (!notificationsSetting.disabled && notificationsSetting.value !== appliedNotifications);
     get('settings-save').disabled = !dirty;
@@ -375,6 +391,10 @@ function refreshSettingsForm() {
 }
 
 settings.addEventListener('change', refreshSettingsForm);
+get('prepare-whisper').addEventListener('click', event => {
+    event.currentTarget.disabled = true;
+    vscode.postMessage({ type: 'prepare-whisper', settings: speechSettings() });
+});
 
 for (const trigger of [setup, headerProvider]) {
     trigger.addEventListener('click', () => {
@@ -383,6 +403,10 @@ for (const trigger of [setup, headerProvider]) {
         provider.value = appliedProvider;
         renderAccount();
         saveHistorySetting.checked = historyPersistent;
+        for (const [key, field] of Object.entries(speechFields)) field.value = appliedSpeech[key];
+        microphoneKey.value = appliedMicrophoneKey;
+        microphoneInput.disabled = true;
+        if (!dictate.hidden) vscode.postMessage({ type: 'microphones' });
         languageSetting.value = languagePreference;
         notificationsSetting.disabled = true;
         for (const [id, field] of approvalSettings) {
@@ -403,6 +427,17 @@ settings.addEventListener('close', () => {
 get('settings-close').addEventListener('click', () => settings.close());
 get('settings-cancel').addEventListener('click', () => settings.close());
 get('settings-save').addEventListener('click', () => {
+    if (speechChanged()) {
+        appliedSpeech = speechSettings();
+        vscode.postMessage({ type: 'save-dictation', settings: appliedSpeech });
+    }
+    if (microphoneKey.value !== appliedMicrophoneKey) {
+        appliedMicrophoneKey = microphoneKey.value;
+        vscode.postMessage({ type: 'save-microphone-key', key: appliedMicrophoneKey });
+    }
+    if (!microphoneInput.disabled && microphoneInput.value !== selectedMicrophone) {
+        vscode.postMessage({ type: 'save-microphone', id: microphoneInput.value });
+    }
     if (languageSetting.value !== languagePreference) {
         vscode.postMessage({ type: 'save-language', language: languageSetting.value });
     }
@@ -545,6 +580,96 @@ window.addEventListener('message', ({ data }) => {
 
 const form = get('composer');
 const input = get('message');
+const dictate = get('dictate');
+let dictationSequence = 0;
+let dictationRequest;
+let stoppingDictation;
+let interim;
+function stopDictation(action) {
+    if (stoppingDictation) return;
+    stoppingDictation = { action, draft: input.value };
+    dictate.setAttribute('aria-pressed', 'false');
+    dictate.dataset.tooltip = uiText('Dictar mensaje');
+    dictate.setAttribute('aria-label', dictate.dataset.tooltip);
+    dictate.disabled = true;
+    vscode.postMessage({ type: 'stop-dictation' });
+}
+function setDictation(request) {
+    interim = undefined;
+    dictationRequest = request;
+    stoppingDictation = undefined;
+    dictate.disabled = false;
+    dictate.querySelector('span').textContent = uiText('Escuchando');
+    const label = uiText(request ? 'Detener dictado' : 'Dictar mensaje');
+    dictate.dataset.tooltip = label;
+    dictate.setAttribute('aria-label', label);
+    dictate.setAttribute('aria-pressed', String(!!request));
+}
+function cancelDictation() {
+    if (!dictationRequest) return;
+    setDictation();
+    vscode.postMessage({ type: 'dictate' });
+}
+window.addEventListener('keydown', event => {
+    if (!appliedMicrophoneKey || event.key !== appliedMicrophoneKey || event.isComposing ||
+        event.ctrlKey || event.altKey || event.shiftKey || event.metaKey ||
+        document.querySelector('dialog[open]') || input.disabled || input.readOnly ||
+        !dictate.getClientRects().length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat && !dictate.disabled) dictate.click();
+}, true);
+dictate.addEventListener('click', () => {
+    input.focus();
+    if (dictationRequest) return stopDictation();
+    setDictation(++dictationSequence);
+    vscode.postMessage({ type: 'dictate', request: dictationRequest });
+});
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cancelDictation();
+});
+function insertDictation(data) {
+    if (!dictationRequest || data.request !== dictationRequest) return;
+    if (data.status === 'cancelled') return setDictation();
+    if (stoppingDictation && stoppingDictation.draft !== input.value) stoppingDictation.action = undefined;
+    if (interim) {
+        const previous = interim;
+        interim = undefined;
+        if (input.value !== previous.value) {
+            cancelDictation();
+            return;
+        }
+        input.setRangeText(previous.original, previous.start, previous.end, 'select');
+    }
+    if (data.status === 'rejected' || data.status === 'finished' || data.status === 'error') {
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (stoppingDictation) stoppingDictation.draft = input.value;
+        if (data.status === 'rejected') return;
+        const action = stoppingDictation?.action;
+        setDictation();
+        if (data.status === 'error') {
+            showError(uiText(appliedSpeech.engine === 'whisper' ? 'Comprueba el micrófono y el modelo local de Whisper.'
+                : 'Comprueba el micrófono y el reconocimiento de voz de Windows.'));
+        } else if (action) submitComposer(action);
+        return;
+    }
+    const before = input.value.slice(0, input.selectionStart);
+    const after = input.value.slice(input.selectionEnd);
+    const phrase = (/\S$/.test(before) ? ' ' : '') + data.text + (/^[\p{L}\p{N}]/u.test(after) ? ' ' : '');
+    if (before.length + phrase.length + after.length > input.maxLength) {
+        cancelDictation();
+        showError(uiText('El dictado supera el límite del mensaje.'));
+        return;
+    }
+    const start = input.selectionStart;
+    const original = input.value.slice(start, input.selectionEnd);
+    input.setRangeText(phrase, start, input.selectionEnd, 'end');
+    if (data.status === 'partial') {
+        interim = { start, original, end: start + phrase.length, value: input.value };
+    }
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    if (stoppingDictation) stoppingDictation.draft = input.value;
+}
 let promptHistory;
 const transcript = get('transcript');
 const chatError = get('chat-error');
@@ -664,6 +789,7 @@ let models = [];
 const modelPreferences = new Map();
 let capabilities = {};
 let busy = false;
+let turnModel;
 let readingImages = false;
 let requestedModels = false;
 let submitting = false;
@@ -1879,6 +2005,19 @@ function addCodeToolbar(code) {
     wrapper.append(toolbar, pre);
 }
 
+function appendInteractionReply(text) {
+    if (!turnStream || !text) return;
+    const follow = conversation === turnConversation &&
+        transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
+    turnItems.push({ id: crypto.randomUUID(), role: 'user', interaction: true, text, sentAt: Date.now() });
+    addMessage('You', text, [], turnStream);
+    if (follow) transcript.scrollTop = transcript.scrollHeight;
+}
+
+function isPrompt(record) {
+    return record.role === 'user' && !record.interaction;
+}
+
 function addRecord(record, index, reply) {
     const message = reply ?? addMessage(record.role === 'user' ? 'You' : (conversationProviderNames[record.provider] ?? activeName), record.text, record.images);
     const actions = document.createElement('div');
@@ -1891,7 +2030,7 @@ function addRecord(record, index, reply) {
         if (record.text) addCopyAction(actions, record.text);
         for (const code of message.body.querySelectorAll('pre code')) addCodeToolbar(code);
         if (record.interrupted) addAction(message.content, uiText('Respuesta interrumpida'), null);
-        const prompt = currentEntry().records.slice(0, index).findLastIndex(item => item.role === 'user');
+        const prompt = currentEntry().records.slice(0, index).findLastIndex(isPrompt);
         if (prompt >= 0) message.article.dataset.prompt = String(prompt);
         if (prompt >= 0) addAction(actions, uiText('Regenerar'), () => forkAt(prompt, true), uiText('Regenerar respuesta'), 'refresh');
     } else {
@@ -1955,11 +2094,11 @@ function renderTranscript(latestState = null, scrollToEnd = true, completedRepli
     let prompt;
     let promptIndex = -1;
     const records = currentEntry()?.records ?? [];
-    const lastPrompt = records.findLastIndex(record => record.role === 'user');
+    const lastPrompt = records.findLastIndex(isPrompt);
     records.forEach((record, index) => {
         if (record.role !== 'tool') {
             const article = addRecord(record, index, completedReplies?.get(record));
-            if (record.role === 'user') {
+            if (isPrompt(record)) {
                 activity = undefined;
                 prompt = article;
                 promptIndex = index;
@@ -2172,6 +2311,7 @@ function openConversation(id, removing = false, targetTurn) {
     } else {
         historyPosition = get('history-scroll').scrollTop;
     }
+    cancelDictation();
     conversation = id;
     lastResult.hidden = true;
     acknowledgeTurn(id, 'click');
@@ -2803,9 +2943,15 @@ function restoreEffort(value) {
 
 function updateModelPicker() {
     const selected = selectedModel();
-    const name = model.value === automaticModelValue ? uiText('Automático') : selected?.displayName || selected?.model || uiText('Modelo');
+    const resolved = busy && conversation === turnConversation && previousSubmission?.model === automaticModelValue &&
+        typeof turnModel === 'string' && !['auto', 'default', '@auto'].includes(turnModel) && turnModel;
+    const activeModel = resolved && selectedModel(resolved);
+    const activeEffort = activeModel?.defaultReasoningEffort;
+    const activeLevel = effortLabels().get(activeEffort) ?? (activeEffort || uiText('Predeterminado'));
+    const automatic = resolved ? `Auto ( ${activeModel?.displayName || resolved} ${activeLevel} )` : uiText('Automático');
+    const name = model.value === automaticModelValue ? automatic : selected?.displayName || selected?.model || uiText('Modelo');
     const defaultEffort = selected?.defaultReasoningEffort;
-    const level = effort.value ? effort.selectedOptions[0]?.textContent : effortLabels().get(defaultEffort) ?? defaultEffort;
+    const level = model.value === automaticModelValue ? undefined : effort.value ? effort.selectedOptions[0]?.textContent : effortLabels().get(defaultEffort) ?? defaultEffort;
     const value = [name, level].filter(Boolean).join(' \u00b7 ');
     get('model-picker-name').textContent = name;
     const effortSummary = get('model-picker-effort');
@@ -2991,6 +3137,7 @@ function startSubmission(id, submission) {
 }
 
 function submitComposer(action = 'send') {
+    if (dictationRequest) return stopDictation(action);
     const button = get(action);
     if (button.hidden || button.disabled) return;
     const steer = action === 'steer';
@@ -3047,6 +3194,23 @@ get('stop-background').addEventListener('click', () => {
 
 window.addEventListener('message', ({ data }) => {
     switch (data.type) {
+        case 'whisper-setup-ended':
+            get('prepare-whisper').disabled = false;
+            break;
+        case 'microphones':
+            selectedMicrophone = data.selected;
+            microphoneInput.replaceChildren(new Option(uiText('Predeterminado de Windows'), ''),
+                ...data.devices.map(device => new Option(device.name, device.id)));
+            if (data.selected && !data.devices.some(device => device.id === data.selected)) {
+                microphoneInput.add(new Option(uiText('Micrófono no disponible'), data.selected));
+            }
+            microphoneInput.value = selectedMicrophone;
+            microphoneInput.disabled = false;
+            refreshSettingsForm();
+            break;
+        case 'dictation':
+            insertDictation(data);
+            break;
         case 'core-update':
             updateCore.setAttribute('aria-busy', String(Boolean(data.busy)));
             updateCore.dataset.tooltip = uiText(data.busy ? 'Actualizando AI-CORE…' : 'Actualizar AI-CORE');
@@ -3114,6 +3278,7 @@ window.addEventListener('message', ({ data }) => {
             const preferredModel = (preference ? preference.model : model.value) || automaticModelValue;
             models = data.models;
             renderModelOptions();
+            if (followUps.get(conversation)?.items.length) renderFollowUps();
             if (models.some(entry => entry.model === preferredModel)) model.value = preferredModel;
             updateEfforts();
             if (model.value === preferredModel && previousEffort) {
@@ -3198,7 +3363,7 @@ window.addEventListener('message', ({ data }) => {
                     }
                     let promptIndex;
                     for (const [index, record] of records.entries()) {
-                        if (record.role === 'user') promptIndex = index;
+                        if (isPrompt(record)) promptIndex = index;
                         if (promptIndex === undefined || !record.changes) continue;
                         const review = reviewKey(id, promptIndex, records[promptIndex].sentAt);
                         for (const change of record.changes) {
@@ -3290,6 +3455,10 @@ window.addEventListener('message', ({ data }) => {
             if (!submitting) attachFileContext(data);
             break;
         case 'session-id':
+            if (data.resolvedModel) {
+                turnModel = data.resolvedModel;
+                updateModelPicker();
+            }
             if (conversations.has(turnConversation)) {
                 conversations.get(turnConversation).resumeId = data.id;
                 saveHistory();
@@ -3302,8 +3471,12 @@ window.addEventListener('message', ({ data }) => {
                 updateContext();
             }
             break;
+        case 'interaction-reply':
+            appendInteractionReply(data.text);
+            break;
         case 'sent': {
             if (!turnConversation || !previousSubmission) break;
+            turnModel = data.resolvedModel;
             clearTimeout(connectionTimer);
             get('connection-alert').hidden = true;
             retryingConnection = false;
@@ -3311,6 +3484,7 @@ window.addEventListener('message', ({ data }) => {
             const visible = conversation === id;
             submitting = false;
             busy = true;
+            updateModelPicker();
             if (visible) showError('');
             replies.clear();
             activities.clear();
@@ -3554,6 +3728,8 @@ window.addEventListener('message', ({ data }) => {
                         entry.records.push({ role: 'tool', label: item.label, detail: item.content, status,
                             kind: item.kind, heading: item.heading, changes: item.changes,
                             exitCode: item.exitCode, durationMs: item.durationMs, outputTruncated: item.outputTruncated });
+                    } else if (item.role === 'user') {
+                        entry.records.push(item);
                     } else if (item.text) {
                         const record = {
                             id: crypto.randomUUID(), role: 'assistant', provider: entry.provider, text: item.text,
@@ -3590,6 +3766,7 @@ window.addEventListener('message', ({ data }) => {
                 !data.parallelWork && !pending?.items.length && turnItems.at(-1)?.role === 'assistant') {
                 offerTextQuestion(finished, turnItems.at(-1).text);
             }
+            turnModel = undefined;
             previousSubmission = undefined;
             turnConversation = undefined;
             turnStream = undefined;
@@ -3601,6 +3778,7 @@ window.addEventListener('message', ({ data }) => {
             activities.clear();
             submitting = false;
             busy = false;
+            updateModelPicker();
             if (visible) {
                 if (entry) renderTranscript(latestState, follow, completedReplies);
                 showTurnResult();

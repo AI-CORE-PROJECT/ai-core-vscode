@@ -326,7 +326,7 @@ class CodexChat {
         this.agentStates = new Map();
         this.turnLimit = undefined;
         this.active = true;
-        this.publish({ type: 'sent', text, images });
+        this.publish({ type: 'sent', text, images, resolvedModel: model });
         try {
             await this.initialize();
             this.threadId = this.threads.get(conversation);

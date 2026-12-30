@@ -115,7 +115,7 @@ class ClaudeChat {
             return;
         }
         this.active = true;
-        this.publish({ type: 'sent', text, images });
+        this.publish({ type: 'sent', text, images, resolvedModel: model });
         const session = this.sessions.get(conversation) ?? (resumeId ? { id: resumeId, cwd } : undefined);
         const args = ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
             '--include-partial-messages', '--permission-prompt-tool', 'stdio'];
@@ -151,7 +151,7 @@ class ClaudeChat {
             }
             if (message.type === 'system' && message.subtype === 'init' && typeof message.session_id === 'string') {
                 this.sessions.set(conversation, { id: message.session_id, cwd: session?.cwd ?? cwd });
-                this.publish({ type: 'session-id', id: message.session_id });
+                this.publish({ type: 'session-id', id: message.session_id, resolvedModel: message.model });
             } else if (message.type === 'rate_limit_event') {
                 const info = message.rate_limit_info;
                 if (info?.status === 'rejected') limit = providerLimit({
@@ -488,7 +488,7 @@ class CopilotChat {
             const message = [!hadSession && instructions, !hadSession && prior, context, text].filter(Boolean).join('\n\n');
             if (message) prompt.unshift({ type: 'text', text: message });
             turn.promptSent = true;
-            this.publish({ type: 'sent', text, images, resumeId: session.sessionId });
+            this.publish({ type: 'sent', text, images, resolvedModel: model, resumeId: session.sessionId });
             const result = await this.request('session/prompt', { sessionId: turn.sessionId, prompt }, 30 * 60 * 1000);
             truncated = ['max_tokens', 'max_turn_requests'].includes(result.stopReason);
             if (result.stopReason === 'cancelled') turn.stopped = true;

@@ -2,6 +2,24 @@
 
 ## 0.6.10
 
+- Match Help search to the VS Code theme and clarify preference groups with headings, icons and spacing between agents.
+
+- Show the selected model for each queued automatic message when the provider catalog allows it.
+
+- Show confirmed, non-secret answers from question cards as user messages in the current turn.
+
+- Keep the focus outline visible on all four sides of free-text answers in chat questions.
+
+- Group microphone, shortcut, engine, language, quality and offline Whisper setup under **Preferencias → Dictado**.
+
+- Show **Auto ( MODEL EFFORT )** during automatic turns with a known model.
+
+- Toggle dictation with F9 in chat. Change or disable the shortcut in General.
+
+- Remove the microphone border and center the microphone, send and stop icons at the same size.
+
+- Choose a microphone in General and see live dictation in the [chat draft](features/chat.md#dictation) on Windows. Select **Escuchando** to stop or press Enter to stop and send.
+
 - Keep the chat toolbar and composer at the panel edges when focus moves between messages and the draft.
 
 - Show a Lucide right arrow, plain repository mentions and inline measurements in chat. Rename the summary shortcut to **Ver último resumen**.

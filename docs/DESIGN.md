@@ -44,6 +44,8 @@ Completed turns show a compact metrics chip beside their status. The latest-resu
 
 ## Visible text and separators
 
+The borderless circular microphone sits immediately before Send and expands into a rounded **Escuchando** button with a waveform while listening.
+
 Composer alerts use a tinted border, a warning icon and a compact text column.
 Actions sit beside the text and wrap below it in narrow sidebars. The quota
 alert stays visible while sending is blocked.
@@ -65,7 +67,9 @@ tooltips and error messages. Use literal UTF-8 characters or explicit escapes
 in source code so the final text displays the intended characters.
 
 
-Preferences show icons beside the language, local history and notification labels.
+The Help search field uses the theme input and placeholder colors.
+Preferences use larger section headings and icons beside each option.
+Agent permissions use extra vertical spacing instead of horizontal rules.
 Permissions by agent use the same provider icons as the chat header.
 Conversation actions, context actions, help topics and provider options use
 Lucide icons in a fixed-width column beside their labels. The help disclosure
@@ -91,7 +95,7 @@ The active provider’s section shows a checked **Activo en el chat** label.
 The account appears below the heading. The footer aligns the plan and connection
 status on the left and sign-out on the right, wrapping in narrow panels.
 The provider button in the chat header opens this tab directly. **Preferencias**
-groups general settings and per-agent permissions separately, with full-width
+groups general settings, dictation and per-agent permissions separately, with full-width
 selectors for the sidebar. The tabs and save controls stay visible while content scrolls.
 Switch tabs with the arrow keys, Home or End. Draft preferences are retained
 until the dialog is saved or dismissed.

@@ -8,11 +8,14 @@ function moveQueuedItem(queue, item, destination) {
 }
 
 function queueProfile(item) {
-    const model = item.model ? models.find(entry => entry.model === item.model) : models.find(entry => entry.isDefault);
+    const automatic = item.model === automaticModelValue;
+    const id = automatic ? automaticModel(models, item.text.trim(), item.attachments.length > 0) : item.model;
+    const model = id ? models.find(entry => entry.model === id) : models.find(entry => entry.isDefault);
     const permission = item.permissionMode ?? defaultApprovals?.[activeProvider];
     const label = providerPermissions()[activeProvider]?.options.find(([key]) => key === permission)?.[2];
-    const name = item.model === automaticModelValue ? uiText('Automático') : model?.displayName || item.model;
-    return { permission, label, name: name && item.effort ? name + ' · ' + item.effort : name };
+    const name = automatic && (!id || id === 'auto' || id === 'default')
+        ? uiText('Automático') : model?.displayName || id;
+    return { permission, label, modelId: id, name: name && item.effort ? name + ' · ' + item.effort : name };
 }
 
 function queueChip(symbol, label, warning, filename) {
@@ -111,8 +114,8 @@ function renderFollowUps() {
     const profiles = queue.items.map(queueProfile);
     const first = profiles[0];
     const shared = !collapsed && profiles.length > 1 && !editing;
-    const sameModel = shared && first.name && queue.items.every(item =>
-        item.model === queue.items[0].model && item.effort === queue.items[0].effort);
+    const sameModel = shared && first.name && profiles.every(profile =>
+        profile.modelId === first.modelId && profile.name === first.name);
     const samePermission = shared && first.label && profiles.every(profile => profile.permission === first.permission);
     if (sameModel || samePermission) {
         const common = document.createElement('div');

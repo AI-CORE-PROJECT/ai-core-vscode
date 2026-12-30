@@ -42,8 +42,27 @@ test('multiple questions are bound to their own IDs and cancellation cannot appr
     const result = await input;
     assert.deepEqual(result.answers.one.answers, ['A']);
     assert.deepEqual(result.answers.two.answers, ['custom']);
+    assert.deepEqual(events.filter(e => e.type === 'interaction-reply'), [
+        { type: 'interaction-reply', text: 'A\ncustom' },
+    ]);
     assert.deepEqual(await tool, { decision: 'decline' });
 });
+test('only validated public answers appear in the transcript', async () => {
+    const events = [];
+    const flow = createInteractions(event => events.push(event));
+    const ask = () => flow.codex('item/tool/requestUserInput', { questions: [
+        { id: 'public', options: [{ label: 'A' }] }, { id: 'private', isSecret: true },
+    ] });
+    for (const answers of [undefined, [['invalid'], ['hidden']], [['A'], ['hidden']]]) {
+        const pending = ask();
+        flow.answer({ id: events.at(-1).id, answers });
+        await pending;
+    }
+    assert.deepEqual(events.filter(e => e.type === 'interaction-reply'), [
+        { type: 'interaction-reply', text: 'A' },
+    ]);
+});
+
 test('withdrawn approvals ignore late answers and permission scope stays limited to this turn', async () => {
     const events = [];
     const flow = createInteractions(event => events.push(event));
@@ -65,6 +84,7 @@ test('Claude AskUserQuestion returns multi-select answers while Copilot allows o
     } });
     flow.answer({ id: events[0].id, answers: [['a', 'b']] });
     assert.equal((await pending).answers.Choose, 'a, b');
+    assert.deepEqual(events.at(-1), { type: 'interaction-reply', text: 'a, b' });
     const tool = flow.copilot({ toolCall: { rawInput: { action: 'demo' } }, options: [
         { kind: 'allow_always', optionId: 'always' }, { kind: 'allow_once', optionId: 'once' },
     ] });

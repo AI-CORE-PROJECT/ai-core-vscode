@@ -44,7 +44,7 @@ function collectChangedFiles(records) {
 function currentFileReview() {
     if (!conversation) return { files: [], live: false };
     const records = currentEntry()?.records ?? [];
-    const activeKey = records.findLastIndex(record => record.role === 'user');
+    const activeKey = records.findLastIndex(isPrompt);
     if (conversation === turnConversation) {
         const files = collectChangedFiles(turnItems);
         return { files, live: true, key: activeKey, time: records[activeKey]?.sentAt };
