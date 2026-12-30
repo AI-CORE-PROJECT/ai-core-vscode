@@ -2,23 +2,10 @@ const { uiText } = require('../media/language');
 
 function turnNotification(mode, event, focused) {
     if (event.type !== 'turn.completed' || !['ok', 'warn'].includes(event.status) ||
-        event.unfinished || event.outcome === 'Cancelado') return;
+        event.queued_remaining > 0 || event.unfinished || event.outcome === 'Cancelado') return;
     const warning = event.status === 'warn';
     if (mode !== 'always' && !(mode === 'background' && !focused) && !(mode === 'important' && warning)) return;
-    const ms = Number.isFinite(event.duration_ms) ? Math.max(0, event.duration_ms) : 0;
-    const label = event.outcome === 'Error' ? 'El turno terminó con un error' :
-        warning ? 'Completado con avisos' : 'Turno completado';
-    const parts = [uiText(label)];
-    const seconds = Math.round(ms / 1000);
-    parts.push(seconds < 1 ? '< 1 s' : seconds < 60 ? seconds + ' s' :
-        Math.floor(seconds / 60) + ' min' + (seconds % 60 ? ' ' + seconds % 60 + ' s' : ''));
-    const files = event.files_changed;
-    if (Number.isSafeInteger(files) && files > 0) parts.push(files + ' ' + uiText(files === 1 ? 'archivo modificado' : 'archivos modificados'));
-    const tests = event.tests_summary;
-    if (Number.isSafeInteger(tests?.passed) && tests.passed > 0 && tests.failed === 0) {
-        parts.push(tests.passed + ' ' + uiText(tests.passed === 1 ? 'prueba superada' : 'pruebas superadas'));
-    }
-    return { text: parts.join(' · '), warning };
+    return { text: uiText('Completado'), warning };
 }
 
 // Keep all notification text outside the script and XML markup.

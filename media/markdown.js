@@ -33,6 +33,7 @@ function inlineFile(text) {
 }
 
 const proseIcons = new Map([
+    ['→', 'arrow-right', '→'],
     ['✅✔☑✓', 'circle-check', 'Correcto', 'success'],
     ['❌✖❎✗', 'circle-x', 'Error', 'error'],
     ['⚠🟡', 'triangle-alert', 'Advertencia', 'warning'],
@@ -42,10 +43,22 @@ const proseIcons = new Map([
     ['🎯', 'target', 'Objetivo'], ['🔧', 'wrench', 'Ajustes'], ['📄', 'file-text', 'Archivo'],
 ].flatMap(([characters, ...spec]) => Array.from(characters, character => [character, spec])));
 
-const repositoryMention = /^(?:repositorios?|repositor(?:y|ies)|\u4ed3\u5e93)$/iu;
+const measurement = /(?<![\p{L}\p{N}_:.\/])(?:(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?|\d+(?:[.,]\d+)?[ \t\u00a0]*(?:%|µs|ms|s|segs?|segundos?|seconds?|mins?|minutos?|minutes?|h|hrs?|horas?|hours?|días?|days?|[kmgt]?i?b(?:\/s)?|bytes?|px|rem|em|mm|cm|m|km|kg|g|°[cf]|[kmg]?hz))(?![\p{L}\p{N}_]|[.:]\d)/giu;
+
+function appendMeasuredText(container, text) {
+    let start = 0;
+    for (const match of text.matchAll(measurement)) {
+        if (match.index > start) container.append(text.slice(start, match.index));
+        const code = document.createElement('code');
+        code.textContent = match[0];
+        container.append(code);
+        start = match.index + match[0].length;
+    }
+    if (start < text.length) container.append(text.slice(start));
+}
 
 function appendProse(container, text) {
-    const fragments = text.split(/((?:[✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?|(?<![\p{L}\p{N}_])(?:repositorios?|repositor(?:y|ies))(?![\p{L}\p{N}_])|\u4ed3\u5e93))/giu);
+    const fragments = text.split(/([→✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?)/gu);
     let previousIcon;
     let spacing = '';
     for (const fragment of fragments) {
@@ -54,32 +67,26 @@ function appendProse(container, text) {
             spacing = fragment;
             continue;
         }
-        const mention = repositoryMention.test(fragment) ? 'book' : undefined;
-        const spec = proseIcons.get(fragment.replace(/\uFE0F$/, '')) ?? (mention ? [mention] : undefined);
+        const spec = proseIcons.get(fragment.replace(/\uFE0F$/, ''));
         if (previousIcon && previousIcon === spec?.[0]) {
             spacing = '';
             continue;
         }
         if (spacing) container.append(spacing);
         spacing = '';
-        previousIcon = mention ? undefined : spec?.[0];
+        previousIcon = spec?.[0] === 'arrow-right' ? undefined : spec?.[0];
         if (spec) {
             const [name, label, tone] = spec;
             const glyph = document.createElement('span');
             glyph.className = 'prose-icon';
             glyph.dataset.tone = tone || 'neutral';
-            if (mention) {
-                glyph.setAttribute('aria-hidden', 'true');
-            } else {
-                glyph.setAttribute('role', 'img');
-                glyph.setAttribute('aria-label', uiText(label));
-                glyph.dataset.tooltip = uiText(label);
-            }
+            glyph.setAttribute('role', 'img');
+            glyph.setAttribute('aria-label', uiText(label));
+            if (name !== 'arrow-right') glyph.dataset.tooltip = uiText(label);
             glyph.append(icon('lucide-' + name));
             container.append(glyph);
-            if (mention) container.append(' ' + fragment);
         } else {
-            container.append(fragment);
+            appendMeasuredText(container, fragment);
         }
     }
     if (spacing) container.append(spacing);

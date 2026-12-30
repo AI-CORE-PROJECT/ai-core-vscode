@@ -1,4 +1,5 @@
 const { providerLimit } = require('./limits');
+const { automaticModel } = require('./capabilities');
 const { isChatImage } = require('./chat-history');
 const { spawn } = require('node:child_process');
 const { resolve } = require('node:path');
@@ -306,6 +307,10 @@ class CodexChat {
         if (!this.models && (model || effort || images.length)) {
             this.active = true;
             try { await this.listModels(); } finally { this.active = false; }
+        }
+        if (model === '@auto') {
+            model = automaticModel(this.models ?? [], text, Boolean(images.length));
+            effort = undefined;
         }
         const selectedModel = this.models?.find(entry => model ? entry.model === model : entry.isDefault);
         if (this.closed || (model && !selectedModel) ||

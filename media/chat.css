@@ -94,14 +94,16 @@ textarea {
 button:disabled { opacity: 0.6; cursor: default; }
 
 /* Chat sidebar */
-html { height: 100%; overflow: hidden; }
+html { height: 100%; overflow: clip; }
 [hidden] { display: none !important; }
 body {
     --chat-accent: var(--vscode-button-background, #345f57);
     display: flex;
     flex-direction: column;
-    height: 100%;
-    overflow: hidden;
+    /* Keep focus and scrollIntoView inside the transcript and composer. */
+    position: fixed;
+    inset: 0;
+    overflow: clip;
     padding: 0;
     background: var(--surface-panel);
 }
@@ -145,10 +147,10 @@ body.starting #chat-layout { visibility: hidden; }
 #global-history-search { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; }
 .quiet { color: inherit; background: transparent; }
 .quiet:hover:where(:not(:disabled)) { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
-main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; margin: 0; gap: 0; }
+main { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; overflow: clip; margin: 0; gap: 0; }
 .chat-status { margin: 12px; }
 body:has(#compose-area:not([hidden]) #login-required:not([hidden])) #chat-status { display: none; }
-#chat { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+#chat { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: clip; }
 #recent { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 8px; }
 #history-scroll { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 section.history-section {
@@ -1358,7 +1360,7 @@ button.activity-copy:has(.ui-icon) {
     grid-template-rows: auto minmax(0, 1fr);
 }
 #help-dialog[open] { grid-template-rows: auto auto minmax(0, 1fr); }
-#help-search { margin: 14px; min-width: 0; width: auto; padding: 8px; }
+#help-search { margin: 14px; min-width: 0; width: auto; padding: 8px; border-radius: 4px; }
 #help-topics { padding: 0 14px 18px; }
 #help-topics details { border-bottom: 1px solid var(--border-subtle); }
 #help-topics summary {
@@ -1376,7 +1378,16 @@ button.activity-copy:has(.ui-icon) {
 #help-topics details[open] > summary > .ui-icon:first-child { transform: none; }
 #help-topics summary:hover { background: var(--vscode-list-hoverBackground); }
 #help-topics p { margin: 0 4px 14px; line-height: 1.6; overflow-wrap: anywhere; }
+#settings {
+    --settings-inset: clamp(16px, 4vw, 24px);
+    background: var(--surface-panel);
+}
+body.vscode-light #settings { background: white; }
 #settings[open] { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+#settings > :is(.sidebar-dialog-header, .sidebar-dialog-footer) {
+    padding-inline: var(--settings-inset);
+    background: transparent;
+}
 #history-date-dialog[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
 .sidebar-dialog-header, .sidebar-dialog-footer {
     display: flex;
@@ -1408,7 +1419,7 @@ button.activity-copy:has(.ui-icon) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
-    padding: 0 clamp(10px, 4vw, 22px);
+    padding-inline: var(--settings-inset);
     border-bottom: 1px solid var(--border-subtle);
 }
 .settings-tabs > button {
@@ -1430,18 +1441,19 @@ button.activity-copy:has(.ui-icon) {
     font-weight: 600;
 }
 .settings-content {
-    padding-block: 12px;
-    padding-inline: 10px;
-    scroll-padding-block: 12px;
+    padding: 24px var(--settings-inset);
+    scroll-padding-block: 24px;
 }
 .settings-panel {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    gap: 24px;
 }
 .settings-section {
-    padding: 10px 11px;
-    background: var(--surface-card);
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
 }
 .settings-section h2 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 1em; }
 .settings-section select { min-width: 0; margin-top: 0; }
@@ -1494,7 +1506,6 @@ button.activity-copy:has(.ui-icon) {
 .settings-switch:disabled { opacity: .6; cursor: default; }
 .preference-shortcuts { width: 100%; margin-top: 3px; }
 .preference-permission { display: grid; gap: 4px; padding-block: 7px; }
-.preferences .preference-permission { border-bottom: 1px solid var(--border-subtle); }
 .preference-permission + .preference-permission { border-top: 1px solid var(--border-subtle); }
 .preference-permission :is(.settings-help, .permission-warning) { margin: 0; }
 #settings-cancel { border: 1px solid var(--border-subtle); }
@@ -1581,7 +1592,19 @@ button.activity-copy:has(.ui-icon) {
 .usage-window p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .usage-reset { color: var(--text-secondary); font-size: .9em; }
 #claude-native-usage { margin-top: 6px; }
-.profile-summary { overflow-wrap: anywhere; }
+.profile-summary {
+    overflow-wrap: anywhere;
+    padding: 12px;
+    border: 1px solid var(--vscode-contrastBorder, var(--border-subtle));
+    border-radius: 8px;
+}
+.profile-summary :is(#refresh, #logout, .profile-actions button) {
+    border: 1px solid var(--vscode-contrastBorder, color-mix(in srgb, currentColor 32%, transparent));
+    border-radius: 5px;
+}
+.profile-summary :is(#refresh, #logout, .profile-actions button):hover:enabled {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+}
 .profile-summary .profile-heading { justify-content: flex-start; gap: 4px 8px; position: relative; padding-inline-end: 30px; min-height: 26px; }
 .profile-summary h2 { margin: 0; }
 #refresh { position: absolute; inset-inline-end: 0; top: 0; display: grid; place-items: center; padding: 5px; color: var(--text-secondary); }
@@ -1590,29 +1613,29 @@ button.activity-copy:has(.ui-icon) {
     align-items: center;
     gap: 4px;
     padding: 1px 7px;
-    border: 1px solid var(--border-subtle);
+    border: 1px solid transparent;
     border-radius: 999px;
-    background: var(--surface-muted);
+    background: color-mix(in srgb, currentColor 10%, transparent);
     color: var(--text-secondary);
     font-size: .85em;
 }
 #profile-active .ui-icon { color: var(--vscode-testing-iconPassed, #309773); }
 #profile-account { margin-top: 6px; }
-.profile-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; }
+.profile-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 #profile-plan, #profile-status {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     border-radius: 12px;
     padding: 2px 8px;
-    background: var(--surface-muted);
+    background: color-mix(in srgb, currentColor 10%, transparent);
 }
 #profile-status[data-status="connected"]::before {
     content: "";
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: currentColor;
+    background: var(--vscode-testing-iconPassed, #309773);
 }
 #profile-plan, #profile-status, #profile-description { color: var(--vscode-descriptionForeground); font-size: .9em; }
 #profile-status[data-status="connected"] { color: var(--vscode-textLink-foreground, var(--text-primary)); }
@@ -2029,7 +2052,14 @@ body.vscode-dark .history-date-fields input { color-scheme: dark; }
         gap: 7px;
     }
 
-    #provider-selection { min-width: 0; }
+    #provider-selection {
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+    }
     #provider-selection span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     #provider .ui-icon { flex: none; width: 15px; height: 15px; }
     #provider option::checkmark { order: 1; margin-inline-start: auto; }

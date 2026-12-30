@@ -168,8 +168,10 @@ async function chat(provider) {
         function checkCardWidths() {
             settingsDialog.style.width = '534px';
             const cards = settingsBody.querySelectorAll('.settings-panel:not([hidden]) > section');
-            check(cards.length && [...cards].every(card => card.offsetWidth === settingsBody.clientWidth - 20),
-                'settings cards fill the available width');
+            const style = getComputedStyle(settingsBody);
+            const width = settingsBody.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd);
+            check(cards.length && [...cards].every(card => Math.abs(card.offsetWidth - width) < 1),
+                'settings sections fill the available width');
             settingsDialog.style.width = '240px';
         }
         checkCardWidths();
@@ -179,7 +181,7 @@ async function chat(provider) {
         const logoutRect = get('logout').getBoundingClientRect();
         check(Math.abs(planRect.top + planRect.bottom - logoutRect.top - logoutRect.bottom) < 2 &&
             logoutRect.right > accountCard.getBoundingClientRect().right - 18 &&
-            getComputedStyle(get('profile-plan').parentElement).marginTop === '5px', 'compact and aligned profile footer');
+            getComputedStyle(get('profile-plan').parentElement).marginTop === '10px', 'compact and aligned profile footer');
         settingsDialog.style.width = '240px';
         check(!get('profile-active').hidden && accountCard.contains(get('profile-plan')) &&
             get('profile-plan').textContent === 'Plus' && get('profile-status').dataset.status === 'connected' &&
@@ -248,6 +250,35 @@ async function chat(provider) {
             'project chat list appears above the global chat list');
         const projectActions = projectSection.querySelector('.history-actions summary');
         check(projectActions.dataset.tooltip === 'Acciones de la conversación', 'project actions use a short tooltip');
+        const actionsMenu = projectActions.parentElement;
+        check(!actionsMenu.querySelector('.popup'), 'history actions are deferred until opened');
+        projectActions.click();
+        check(actionsMenu.querySelectorAll('.popup button').length === 9, 'all history actions available on first click');
+        projectActions.click();
+        const projectList = get('history');
+        const chatSamples = Array.from({ length: 10 }, (_, i) => 'example-' + i);
+        for (const key of chatSamples) conversations.set(key, {
+            title: key, provider, updatedAt: Date.now(), records: [{ text: key }],
+        });
+        renderHistoryList();
+        check(projectList.childElementCount === 3, 'only visible project rows are built');
+        projectList.nextElementSibling.click();
+        check(projectList.childElementCount === parseInt(get('history-count').textContent, 10) &&
+            projectList.childElementCount >= chatSamples.length, 'expansion shows the full count');
+        projectList.nextElementSibling.click();
+        check(projectList.childElementCount === 3, 'collapse releases extra rows');
+        for (const key of chatSamples) conversations.delete(key);
+        renderHistoryList();
+        const historySample = { digest: 'Synthetic summary', contextStart: 1, records: [
+            { role: 'user', text: 'excluded' }, { role: 'user', text: 'historySample', fileNames: ['example.txt'] },
+            { role: 'tool', label: 'skip' }, { role: 'assistant', text: 'historySample reply' },
+        ] };
+        for (const size of [0, 93980, 94000, 120000]) {
+            historySample.records.at(-1).text = 'x'.repeat(size);
+            const expected = [historySample.digest, ...historySample.records.slice(1).filter(r => r.role !== 'tool').map(describeRecord)]
+                .join(String.fromCharCode(10, 10)).slice(-94000);
+            check(submissionHistory(historySample) === expected, 'identical submission history at size ' + size);
+        }
         const dateFrom = get('history-date-from');
         const dateTo = get('history-date-to');
         const dateFilter = get('history-date-filter');
@@ -592,7 +623,7 @@ async function chat(provider) {
         check(effortSummary.textContent === 'Alto' && !effortSummary.hidden &&
             modelPicker.getAttribute('aria-label').includes('Alto'), 'show selected effort');
         send({ ...options, preference: { model: 'missing', effort: 'high' } });
-        check(!model.value && !effort.value, 'missing model falls back without carrying effort');
+        check(model.value === '@auto' && effort.hidden && !effort.value, 'missing model falls back to automatic without carrying effort');
         send({ ...options, preference: { model: 'demo', effort: 'missing' } });
         check(model.value === 'demo' && !effort.value, 'unavailable effort falls back');
         check(effortSummary.textContent === 'Bajo' && effort.options[0].textContent.endsWith('Bajo'), 'show default effort');
@@ -601,7 +632,7 @@ async function chat(provider) {
             check(effort.value === 'high' && !effort.hidden, 'defer ACP check');
         }
         send({ ...options, preference: { model: '', effort: '' } });
-        check(!modelAllowsImages() && !effort.hidden, 'session limits');
+        check(model.value === '@auto' && effort.hidden && !modelAllowsImages(), 'automatic selection respects session limits');
         model.value = 'demo';
         model.dispatchEvent(new Event('change'));
         effort.value = 'high';
@@ -845,6 +876,15 @@ async function chat(provider) {
         check(conversation === runningChat && finalReply.textContent.includes('Final answer') &&
             Math.abs(finalReply.getBoundingClientRect().top - transcript.getBoundingClientRect().top) < 24,
             'notification opens the original conversation at the start of the final answer');
+        const overflowProbe = document.createElement('div');
+        overflowProbe.style.cssText = 'position:absolute;top:150vh;height:1px;width:1px';
+        document.body.append(overflowProbe);
+        overflowProbe.scrollIntoView();
+        input.focus();
+        check(Math.abs(document.querySelector('.topbar').getBoundingClientRect().top) < 2 &&
+            Math.abs(get('compose-area').getBoundingClientRect().bottom - innerHeight) < 2,
+            'focus keeps the toolbar and composer pinned to the viewport');
+        overflowProbe.remove();
         typeCommand(draft.text);
         turnResults.set(id, { error: 'Test failure', submission: { ...draft, text: 'retry test' } });
         showTurnResult();

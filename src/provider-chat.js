@@ -1,4 +1,4 @@
-const { claudeWindow, selectConfig } = require('./capabilities');
+const { claudeWindow, selectConfig, automaticModel } = require('./capabilities');
 const { providerLimit } = require('./limits');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
@@ -104,7 +104,12 @@ class ClaudeChat {
             try { await this.listModels(); } finally { this.active = false; }
             if (this.closed) return;
         }
-        const selected = (this.models ?? claudeModels).find(entry => model ? entry.model === model : entry.isDefault);
+        const models = this.models ?? claudeModels;
+        if (model === '@auto') {
+            model = automaticModel(models, text, Boolean(images.length));
+            effort = undefined;
+        }
+        const selected = models.find(entry => model ? entry.model === model : entry.isDefault);
         if ((model && !selected) || (effort && !selected?.supportedReasoningEfforts.some(item => item.reasoningEffort === effort))) {
             this.publish({ type: 'done', error: 'Revisa el modelo y el esfuerzo disponibles en Claude Code.' });
             return;
@@ -454,6 +459,10 @@ class CopilotChat {
             turn.sessionId = session.sessionId;
             turn.session = session;
             const { config, models } = this.modelOptions(session);
+            if (model === '@auto') {
+                model = automaticModel(models, text, Boolean(images.length));
+                effort = undefined;
+            }
             const unavailable = () => {
                 error = 'Copilot no admite el modelo o esfuerzo seleccionado en esta sesión. Revisa las opciones.';
                 this.publish({ type: 'models', models: this.models = this.modelOptions(session).models });

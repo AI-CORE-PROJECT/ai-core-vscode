@@ -3,6 +3,17 @@
 Open **Ayuda** with the question mark beside Settings. Search by topic or expand
 a section to read instructions. Close the dialog with the cross or Escape.
 
+## Update AI-CORE
+
+The download button between **Ayuda** and **Ajustes** appears when the branch
+tracked by the Git checkout at `~/.ai-core` has incoming commits. The extension
+checks when opening the chat and every 15 minutes while it is visible. The
+check requires a top-level `git_fetch = true` in `~/.ai-core/config.toml`.
+
+Select **Actualizar AI-CORE** to run `git pull --ff-only` in that checkout.
+Commit or stash local changes and resolve any branch divergence in Git before
+retrying. The VS Code extension is updated separately.
+
 ## Find agents and skills
 
 The extension scans the tool directories once at activation. Reload the VS Code
@@ -42,7 +53,7 @@ If executable discovery fails, set `aiCore.codexExecutable`, `aiCore.claudeExecu
 
 ## Manage plans and credits
 
-The selected provider's **Cuenta** card has browser shortcuts for account settings, plans and additional usage. The provider handles plan changes and payments on its website.
+The **Cuenta** tab has browser shortcuts for the selected provider's account settings, plans and additional usage. The provider handles plan changes and payments on its website.
 
 | Provider       | Subscription                     | Additional usage                                                                                                                                                                      |
 | -------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -58,6 +69,13 @@ The message field grows as you type. Attachments and permissions sit on the left
 
 The Codex selectors display the default model and reasoning effort when the App Server reports them.
 
+**Automático** is the initial model selection. It uses the provider's Auto option
+when the session advertises one. Otherwise, it can pick a lighter model for a
+short explanation, summary or translation, and prefers the provider's default
+model for other tasks. Image attachments restrict the choice to models compatible
+with images. The chosen model uses its default effort. You can select a model
+manually, and the extension remembers that choice for the provider.
+
 - Press **Enter** to send or **Shift+Enter** for a new line. Use the stop button to keep a partial response and end generation.
 - The turn status shows when VS Code is waiting for approval or an answer. At the end, the send button returns and the turn shows its result and elapsed time. The transcript keeps its scroll position.
 - **Actividad del turno** shows a single step and failure count. Failed rows appear first and open the activity list when a turn ends. Select **Solo fallos** to filter the list. Consecutive successful commands share a collapsed row with their total duration when known. Each command shows a short title, its exit code and its duration when reported.
@@ -66,8 +84,8 @@ The Codex selectors display the default model and reasoning effort when the App 
 - Plain mentions such as README stay as text. The extension checks local paths in inline code and Markdown links before making them clickable. Each assistant turn shows one link per file location, preferring explicit Markdown links. References to different lines can each have a link.
 - In inline code, Git branch references such as `origin/main` show a branch icon. Commit hashes show a tag icon.
 - Standalone Markdown image links with image syntax can display a compact thumbnail for PNG, JPEG, GIF and WebP files up to 2 MiB inside a local workspace folder. Select the caption path to open the image in VS Code.
-- In **Ajustes → Preferencias → Notificaciones**, **Activadas** sends a Windows notification for each completed prompt by default. Choose **Solo en segundo plano** for results outside the focused chat or **Solo importantes** for final errors and warnings. **Desactivadas** keeps unread badges only. Save changes to update `aiCore.turnNotifications`.
-- Questions, approvals, progress updates, interruptions and turns with outstanding subagents do not trigger completion alerts. The notification title shows the project folder name. The body shows the result, duration and available file and test counts. They omit message contents, file names and command output.
+- In **Ajustes → Preferencias → Notificaciones**, **Activadas** sends a Windows notification when a prompt finishes and its conversation has no queued messages left. Only the last result in a queue is eligible for a notification. Choose **Solo en segundo plano** for results outside the focused chat or **Solo importantes** for final errors and warnings. **Desactivadas** keeps unread badges only. Save changes to update `aiCore.turnNotifications`.
+- Questions, approvals, progress updates, interruptions and turns with outstanding subagents do not trigger completion alerts. The notification title shows the project folder name. The body reads **Completado** even for warnings and errors. Details remain in the chat. They omit message contents, file names and command output.
 - On Windows, AI-CORE sends one native notification under Visual Studio Code, including when the editor is in the foreground with **Activadas**. Select it to open the conversation at the start of the final answer for that prompt. Windows notification settings and Do Not Disturb control banner visibility. If a turn has no answer, the shortcut opens its summary.
 - The notification link contains a random identifier. AI-CORE keeps up to 64 destinations per workspace and saves them across sessions only when local history is enabled. The original conversation must still be available.
 - In the message field, press **↑** from the first line to recall earlier messages from the current chat. Press **↓** to move toward newer messages and recover your draft.
@@ -231,7 +249,7 @@ Select a photo in the composer to enlarge it. Use the arrows to browse photos th
 
 ## Turn notifications
 
-The turn header shows the outcome and duration. It includes a file count when changes were recorded and the latest verified Node test pass count when complete output is available. If you scroll up during a turn, **Último cierre** jumps to the summary. With local history enabled, the summary and unread marker survive reloads. Restoring history does not send notifications.
+Finished turns share the **Completado** label and show their duration. It includes a file count when changes were recorded and the latest verified Node test pass count when complete output is available. If you scroll up during a turn, **Ver último resumen** jumps to the summary. With local history enabled, the summary and unread marker survive reloads. Restoring history does not send notifications.
 
 The AI-CORE view badge counts unread conversations and identifies pending approvals in its tooltip. Enable `aiCore.turnStatusInTitle` in VS Code to show the status next to the view title.
 

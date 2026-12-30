@@ -65,8 +65,14 @@ test('Branch and commit icons appear inside inline references', () => {
     render(body, 'La **rama** principal del repositorio. Usa `git branch`.');
     const paragraph = body.children[0];
     assert.deepEqual(paragraph.children[1].children, ['rama']);
-    assert.equal(paragraph.children.find(child => child.className === 'prose-icon').children[0].tag, 'lucide-book');
+    assert.ok(!paragraph.children.some(child => child.className === 'prose-icon'));
     assert.equal(paragraph.children.find(child => child.tag === 'code').textContent, 'git branch');
+
+    render(body, 'Repositorio → 12:45, 2,5 segundos, 64 MB y 4px. `→ 1 ms` v1.2.3 archivo.js:12:34');
+    const parts = body.children[0].children;
+    assert.equal(parts.find(child => child.className === 'prose-icon').children[0].tag, 'lucide-arrow-right');
+    assert.deepEqual(parts.filter(child => child.tag === 'code').map(child => child.textContent),
+        ['12:45', '2,5 segundos', '64 MB', '4px', '→ 1 ms']);
 
     render(body, 'Subí la rama `fix/chat-rich-text-recovery` y publiqué `origin/fix/chat-rich-text-recovery` en el commit `a1b2c3d`. Versión `0.4.5`. Archivo `src/chat.js`.');
     const references = body.children[0].children.filter(child => child.className === 'git-reference');

@@ -31,7 +31,7 @@ text is available. The chat continues to show bounded tool previews instead
 of including raw MCP request payloads in the transcript.
 
 
-Lucide icons identify repository mentions in chat prose.
+Chat prose uses the Lucide right arrow for → and leaves repository mentions as plain text. Times and measurements use inline code styling.
 Consecutive equivalent symbols in plain text share one icon.
 Inline Git references show the icon inside the code background. Branch names such as
 `fix/chat-rich-text-recovery` use a branch icon and commit hashes use a tag icon.
@@ -72,8 +72,12 @@ Lucide icons in a fixed-width column beside their labels. The help disclosure
 arrow and the provider selection check have their own positions.
 
 Large dialogs fill the sidebar and keep a visible title and a close action.
-Only the content region scrolls. Settings uses flat sections and separators
-for account, quota and preferences. Image zoom uses the same dialog shell.
+Only the content region scrolls. Settings uses a continuous white surface in
+light themes and the sidebar background in dark and high-contrast themes.
+Spacing separates the sections in both tabs. Only the account profile has a
+card border. Its status badges use rounded fills and its actions have outlined
+buttons. The provider selector has a single outline around the whole field.
+Image zoom uses the same dialog shell.
 
 
 Code blocks and inline snippets use the editor font with explicit monospaced
@@ -83,8 +87,8 @@ Main headings have extra space before and after each section.
 
 
 **Cuenta** shows the provider selector, session, usage and billing in that order.
-The active provider’s card uses the standard border and a checked **Activo en el chat**
-label. The account appears below the heading. The footer aligns the plan and connection
+The active provider’s section shows a checked **Activo en el chat** label.
+The account appears below the heading. The footer aligns the plan and connection
 status on the left and sign-out on the right, wrapping in narrow panels.
 The provider button in the chat header opens this tab directly. **Preferencias**
 groups general settings and per-agent permissions separately, with full-width

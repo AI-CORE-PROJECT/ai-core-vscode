@@ -370,6 +370,19 @@ test('catalog honors text-only sessions and account status exposes only the logi
     assert.equal(copilotProfile({}).status, 'manual');
 });
 
+test('automatic selection uses native Auto, matches simple tasks and respects image support', () => {
+    const { automaticModel } = require('../src/capabilities');
+    const models = [
+        { model: 'fixture-pro', isDefault: true, inputModalities: ['text', 'image'] },
+        { model: 'fixture-mini', inputModalities: ['text'] },
+    ];
+    assert.equal(automaticModel(models, 'Explica esta función', false), 'fixture-mini');
+    assert.equal(automaticModel(models, 'Explica esta captura', true), 'fixture-pro');
+    assert.equal(automaticModel(models, 'Reestructura el proyecto', false), 'fixture-pro');
+    assert.equal(automaticModel([...models, { model: 'auto' }], 'Explica esta función', false), 'auto');
+    assert.equal(automaticModel([], 'Explica esta función', false), undefined);
+});
+
 test('Codex rejects stale queued effort and unsupported default-model images before sending', async () => {
     const { CodexChat } = require('../src/codex-chat');
     const events = [];

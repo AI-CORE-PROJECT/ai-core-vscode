@@ -17,6 +17,8 @@ function icon(name) {
     return svg;
 }
 const setup = get('setup');
+const updateCore = get('update-core');
+updateCore.addEventListener('click', () => vscode.postMessage({ type: 'update-core' }));
 const helpDialog = get('help-dialog');
 const helpSearch = get('help-search');
 const helpTopics = get('help-topics');
@@ -355,7 +357,7 @@ for (const [index, tab] of settingsTabs.entries()) {
 
 function refreshSettingsForm() {
     get('notification-help').textContent = notificationsSetting.disabled ? '' : uiText({
-        always: 'Windows avisa al finalizar cada tarea.',
+        always: 'Windows avisa al terminar la tarea si no quedan mensajes en cola.',
         background: 'Windows avisa al finalizar una tarea si estás fuera del chat.',
         important: 'Windows avisa solo si la tarea termina con errores o advertencias.',
         off: 'Solo verás los indicadores de actividad pendiente en AI-CORE.',
@@ -547,6 +549,7 @@ let promptHistory;
 const transcript = get('transcript');
 const chatError = get('chat-error');
 const model = get('model');
+const automaticModelValue = '@auto';
 const permissions = get('permissions');
 const permissionsLabel = get('permissions-label');
 const permissionsPanel = get('permissions-panel');
@@ -865,10 +868,10 @@ function checkPendingFiles() {
     }
 }
 
-function refreshFileReferences() {
+function refreshFileReferences(root = document) {
     const preferred = new Map();
     const duplicates = new Set();
-    const references = document.querySelectorAll('[data-file-reference]');
+    const references = root.querySelectorAll('[data-file-reference]');
     for (const reference of references) {
         const article = reference.closest('.assistant-message');
         if (!article || !reference.fileKey) continue;
@@ -2051,7 +2054,10 @@ function reportTurn(status, duration, focusAtEnd, outcome, unfinished = false) {
     const focused = chatFocused && focusAtEnd;
     const waiting = status === 'needs_approval' || status === 'needs_input';
     pendingResults.set(turnConversation, { id: activeTurnId, waiting });
-    turnEvent(waiting ? 'turn.waiting' : 'turn.completed', { ...summary, focused, chatFocused, outcome, unfinished });
+    turnEvent(waiting ? 'turn.waiting' : 'turn.completed', {
+        ...summary, focused, chatFocused, outcome, unfinished,
+        queued_remaining: followUps.get(turnConversation)?.items.length ?? 0,
+    });
     if (focused) acknowledgeTurn(turnConversation, 'focus');
     return { ...summary, turn_id: activeTurnId, unread: !focused };
 }
@@ -2070,14 +2076,19 @@ function acknowledgeTurn(id, source) {
     if (conversation === id) lastResult.hidden = true;
 }
 
+function completionLabel(outcome) {
+    return ['Error', 'Completado con avisos'].includes(outcome) ? 'Completado' : outcome;
+}
+
 function showCompletion(activity, completion, outcome) {
+    outcome = completionLabel(outcome);
     const { duration_ms, status } = completion;
     const chip = document.createElement('span');
     chip.className = 'turn-metrics';
     chip.textContent = turnDuration(duration_ms);
     activity.status.after(chip);
     activity.group.dataset.turnId = completion.turn_id;
-    activity.group.toggleAttribute('data-warning', status === 'warn');
+    activity.group.toggleAttribute('data-warning', status === 'warn' && outcome !== 'Completado');
     activity.completedLabel = uiText(outcome);
     if (outcome === 'Completado') {
         activity.status.classList.add('activity-success');
@@ -2221,22 +2232,26 @@ function historySnippet(text) {
         .replace(/\s+/g, ' ').trim();
 }
 
-function updateHistoryExpansion(list, limit) {
-    const toggle = list.nextElementSibling;
-    const expanded = toggle.getAttribute('aria-expanded') === 'true';
-    toggle.hidden = list.childElementCount <= limit;
-    toggle.querySelector('span').textContent = uiText(expanded ? 'Ver menos chats' : 'Ver todos los chats');
-    for (const [index, row] of Array.from(list.children).entries()) {
-        row.hidden = !expanded && index >= limit && !row.classList.contains('history-item-running');
-    }
+const projectLimit = 3;
+const globalLimit = 2;
+let globalCards = [];
+
+function historyExpanded(list) {
+    return list.nextElementSibling.getAttribute('aria-expanded') === 'true';
 }
 
-for (const [id, limit] of [['history', 3], ['global-history', 2]]) {
+function updateHistoryExpansion(list, count, limit) {
+    const toggle = list.nextElementSibling;
+    toggle.hidden = count <= limit;
+    toggle.querySelector('span').textContent = uiText(historyExpanded(list) ? 'Ver menos chats' : 'Ver todos los chats');
+}
+
+for (const id of ['history', 'global-history']) {
     const list = get(id);
     list.nextElementSibling.addEventListener('click', event => {
-        const toggle = event.currentTarget;
-        toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
-        updateHistoryExpansion(list, limit);
+        event.currentTarget.setAttribute('aria-expanded', String(!historyExpanded(list)));
+        if (id === 'history') renderHistoryList();
+        else renderVisibleGlobalCards();
     });
 }
 
@@ -2252,6 +2267,19 @@ function historyDateRange() {
     };
 }
 
+const historyFormats = new Map();
+function historyFormatters() {
+    const lang = document.documentElement.lang;
+    if (!historyFormats.has(lang)) {
+        historyFormats.set(lang, {
+            tooltip: new Intl.DateTimeFormat(lang, { dateStyle: 'long', timeStyle: 'short' }),
+            day: new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+            relative: new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }),
+        });
+    }
+    return historyFormats.get(lang);
+}
+
 function appendHistoryDate(meta, updatedAt) {
     const dateLabel = relativeDate(updatedAt);
     if (dateLabel) {
@@ -2259,7 +2287,7 @@ function appendHistoryDate(meta, updatedAt) {
         date.className = 'history-date';
         const timestamp = new Date(updatedAt);
         date.dateTime = timestamp.toISOString();
-        date.dataset.tooltip = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'long', timeStyle: 'short' }).format(timestamp);
+        date.dataset.tooltip = historyFormatters().tooltip.format(timestamp);
         date.append(icon('clock'), dateLabel);
         meta.append(date);
     }
@@ -2273,8 +2301,34 @@ function appendHistoryBadge(meta, label, kind, iconName) {
     meta.append(badge);
 }
 
-function renderHistory() {
-    renderHistorySaveStatus();
+function populateHistoryActions(menu, id, entry) {
+    const actions = document.createElement('div');
+    actions.className = 'popup';
+    for (const [label, iconName, action, disabled] of [
+        [uiText('Cambiar de proveedor'), 'lucide-arrow-right-left', () => chooseConversationProvider(id), !canSwitchConversationProvider(id)],
+        [uiText('Renombrar'), 'lucide-pencil', () => requestHistoryAction('rename', id)],
+        [entry.pinned ? uiText('Desanclar') : uiText('Anclar'), entry.pinned ? 'lucide-pin-off' : 'lucide-pin', () => toggleConversationFlag(id, 'pinned')],
+        [entry.archived ? uiText('Desarchivar') : uiText('Archivar'), entry.archived ? 'lucide-archive-restore' : 'lucide-archive', () => toggleConversationFlag(id, 'archived')],
+        [uiText('Abrir en un worktree'), 'lucide-git-fork', () => openChatWorktree(id), readingImages],
+        [uiText('Duplicar'), 'lucide-copy', () => duplicateConversation(id)],
+        [uiText('Exportar Markdown'), 'lucide-file-text', () => exportMarkdown(id)],
+        [uiText('Exportar JSON'), 'lucide-file-json', () => exportJson(id)],
+        [uiText('Borrar'), 'lucide-trash-2', () => requestHistoryAction('delete', id)],
+    ]) {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.className = 'quiet';
+        const text = document.createElement('span');
+        text.textContent = label;
+        control.append(icon(iconName), text);
+        control.disabled = busy || submitting || !!disabled;
+        control.addEventListener('click', () => { menu.open = false; action(); });
+        actions.append(control);
+    }
+    menu.append(actions);
+}
+
+function renderHistoryList() {
     const history = get('history');
     const scroll = get('history-scroll');
     const search = get('history-search');
@@ -2298,6 +2352,8 @@ function renderHistory() {
     if (!get('recent').hidden) historyPosition = scroll.scrollTop;
     history.replaceChildren();
     archived.replaceChildren();
+    const expanded = historyExpanded(history);
+    let count = 0;
     for (const [id, entry] of entries) {
         if ((from !== undefined && !(entry.updatedAt >= from)) ||
             (until !== undefined && !(entry.updatedAt < until))) continue;
@@ -2305,6 +2361,8 @@ function renderHistory() {
             !conversationProviderNames[entry.provider]?.toLowerCase().includes(query) &&
             !entry.preview?.toLowerCase().includes(query) &&
             !entry.records.some(record => record.text?.toLowerCase().includes(query))) continue;
+        const running = id === turnConversation && busy;
+        if (!entry.archived && ++count > projectLimit && !expanded && !running) continue;
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'quiet history-open';
@@ -2314,7 +2372,6 @@ function renderHistory() {
         const meta = document.createElement('span');
         meta.className = 'history-meta';
         historyProvider(meta, entry.provider, conversationProviderNames[entry.provider], conversationProviderNames[entry.originProvider]);
-        const running = id === turnConversation && busy;
         const queued = followUps.get(id)?.items.length;
         appendHistoryDate(meta, entry.updatedAt);
         const result = running ? '' : backgroundTurnResults.get(id);
@@ -2348,30 +2405,7 @@ function renderHistory() {
         summary.dataset.tooltip = uiText('Acciones de la conversación');
         summary.setAttribute('aria-label', summary.dataset.tooltip);
         menu.append(summary);
-        const actions = document.createElement('div');
-        actions.className = 'popup';
-        for (const [label, iconName, action, disabled] of [
-            [uiText('Cambiar de proveedor'), 'lucide-arrow-right-left', () => chooseConversationProvider(id), !canSwitchConversationProvider(id)],
-            [uiText('Renombrar'), 'lucide-pencil', () => requestHistoryAction('rename', id)],
-            [entry.pinned ? uiText('Desanclar') : uiText('Anclar'), entry.pinned ? 'lucide-pin-off' : 'lucide-pin', () => toggleConversationFlag(id, 'pinned')],
-            [entry.archived ? uiText('Desarchivar') : uiText('Archivar'), entry.archived ? 'lucide-archive-restore' : 'lucide-archive', () => toggleConversationFlag(id, 'archived')],
-            [uiText('Abrir en un worktree'), 'lucide-git-fork', () => openChatWorktree(id), readingImages],
-            [uiText('Duplicar'), 'lucide-copy', () => duplicateConversation(id)],
-            [uiText('Exportar Markdown'), 'lucide-file-text', () => exportMarkdown(id)],
-            [uiText('Exportar JSON'), 'lucide-file-json', () => exportJson(id)],
-            [uiText('Borrar'), 'lucide-trash-2', () => requestHistoryAction('delete', id)],
-        ]) {
-            const control = document.createElement('button');
-            control.type = 'button';
-            control.className = 'quiet';
-            const text = document.createElement('span');
-            text.textContent = label;
-            control.append(icon(iconName), text);
-            control.disabled = busy || submitting || !!disabled;
-            control.addEventListener('click', () => { menu.open = false; action(); });
-            actions.append(control);
-        }
-        menu.append(actions);
+        summary.addEventListener('click', () => populateHistoryActions(menu, id, entry), { once: true });
         row.append(button);
         const tools = document.createElement('div');
         tools.className = 'history-row-tools';
@@ -2381,27 +2415,9 @@ function renderHistory() {
         (entry.archived ? archived : history).append(row);
     }
     updateArchivedHistoryStatus();
-    updateHistoryExpansion(history, 3);
-    const count = history.childElementCount;
+    updateHistoryExpansion(history, count, projectLimit);
     get('history-count').textContent = count + (count === 1 ? uiText(' conversaci\u00f3n') : uiText(' conversaciones'));
     if (stopHadFocus && busy && !stopMode) stop.focus({ preventScroll: true });
-    const active = currentEntry();
-    get('recent').hidden = !!conversation;
-    get('conversation-bar').hidden = !conversation;
-    get('compose-area').hidden = !conversation;
-    showInteraction();
-    showLimit();
-    renderComposerFileReview();
-    get('transcript').hidden = !conversation;
-    if (!conversation) get('welcome').hidden = true;
-    get('chat-actions').hidden = !active?.records.length && conversation !== turnConversation;
-    const conversationTitle = get('conversation-title');
-    conversationTitle.textContent = active?.title || uiText('Nueva conversación');
-    conversationTitle.dataset.tooltip = conversationTitle.textContent;
-    get('archive-chat').querySelector('span').textContent = active?.archived ? uiText('Desarchivar') : uiText('Archivar');
-    get('archive-chat').querySelector('use').setAttribute('href', active?.archived ? '#icon-lucide-archive-restore' : '#icon-lucide-archive');
-    get('pin-chat').querySelector('span').textContent = active?.pinned ? uiText('Desanclar') : uiText('Anclar');
-    get('pin-chat').querySelector('use').setAttribute('href', active?.pinned ? '#icon-lucide-pin-off' : '#icon-lucide-pin');
     const providerStatus = get('provider-history-status');
     providerStatus.textContent = activeProvider !== 'codex' ? '' : providerHistoryLoading
         ? uiText('Cargando historial de Codex…') : providerHistoryFailed ? uiText('No se pudo consultar el historial de Codex.') : '';
@@ -2424,7 +2440,30 @@ function renderHistory() {
         unsent.append(resume);
     }
     get('draft-section').hidden = !unsent.childElementCount;
-    scroll.scrollTop = historyPosition;
+
+}
+
+function renderHistory() {
+    renderHistorySaveStatus();
+    if (!conversation) renderHistoryList();
+    const active = currentEntry();
+    get('recent').hidden = !!conversation;
+    if (!conversation) get('history-scroll').scrollTop = historyPosition;
+    get('conversation-bar').hidden = !conversation;
+    get('compose-area').hidden = !conversation;
+    showInteraction();
+    showLimit();
+    renderComposerFileReview();
+    get('transcript').hidden = !conversation;
+    if (!conversation) get('welcome').hidden = true;
+    get('chat-actions').hidden = !active?.records.length && conversation !== turnConversation;
+    const conversationTitle = get('conversation-title');
+    conversationTitle.textContent = active?.title || uiText('Nueva conversación');
+    conversationTitle.dataset.tooltip = conversationTitle.textContent;
+    get('archive-chat').querySelector('span').textContent = active?.archived ? uiText('Desarchivar') : uiText('Archivar');
+    get('archive-chat').querySelector('use').setAttribute('href', active?.archived ? '#icon-lucide-archive-restore' : '#icon-lucide-archive');
+    get('pin-chat').querySelector('span').textContent = active?.pinned ? uiText('Desanclar') : uiText('Anclar');
+    get('pin-chat').querySelector('use').setAttribute('href', active?.pinned ? '#icon-lucide-pin-off' : '#icon-lucide-pin');
     input.placeholder = active ? uiText('Pedir cambios de seguimiento') : uiText('¿Qué quieres hacer?');
     renderFollowUps();
     updateControls();
@@ -2445,10 +2484,10 @@ function relativeDate(timestamp) {
     if (!Number.isFinite(timestamp) || timestamp <= 0 || timestamp > 8640000000000000) return '';
     const elapsed = Date.now() - timestamp;
     if (elapsed > 24 * 60 * 60 * 1000) {
-        return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(timestamp);
+        return historyFormatters().day.format(timestamp);
     }
     const minutes = Math.max(0, Math.floor(elapsed / 60000));
-    const format = new Intl.RelativeTimeFormat(document.documentElement.lang, { numeric: 'auto' });
+    const format = historyFormatters().relative;
     if (minutes === 0) return uiText('Ahora');
     if (minutes < 60) return format.format(-minutes, 'minute');
     return format.format(-Math.floor(minutes / 60), 'hour');
@@ -2521,11 +2560,16 @@ function renderGlobalHistoryCards(history, entries) {
     }
 }
 
-function renderGlobalHistory({ entries = [], archivedEntries = [], error }) {
+function renderVisibleGlobalCards() {
     const history = get('global-history');
-    renderGlobalHistoryCards(history, entries);
+    renderGlobalHistoryCards(history, historyExpanded(history) ? globalCards : globalCards.slice(0, globalLimit));
+    updateHistoryExpansion(history, globalCards.length, globalLimit);
+}
+
+function renderGlobalHistory({ entries = [], archivedEntries = [], error }) {
+    globalCards = entries;
+    renderVisibleGlobalCards();
     renderGlobalHistoryCards(get('archived-global-history'), archivedEntries);
-    updateHistoryExpansion(history, 2);
     updateArchivedHistoryStatus();
     const status = get('global-history-status');
     status.hidden = !!entries.length;
@@ -2693,15 +2737,20 @@ get('retry-connection').addEventListener('click', () => {
     vscode.postMessage({ type: 'cancel-pending-send' });
 });
 
-function selectedModel() {
-    return models.find(entry => entry.model === model.value) ??
-        models.find(entry => !model.value && entry.isDefault);
+function selectedModel(value = model.value) {
+    return models.find(entry => entry.model === value) ??
+        models.find(entry => !value && entry.isDefault);
 }
 
-function modelAllowsImages() {
-    const supported = selectedModel()?.capabilities?.images ?? capabilities.images;
+function modelAllowsImages(value = model.value) {
+    if (value === automaticModelValue) {
+        return capabilities.images !== false && (!models.length || models.some(entry =>
+            entry.capabilities?.images ?? (!entry.inputModalities?.length || entry.inputModalities.includes('image'))));
+    }
+    const selected = selectedModel(value);
+    const supported = selected?.capabilities?.images ?? capabilities.images;
     if (typeof supported === 'boolean') return supported;
-    const modalities = selectedModel()?.inputModalities;
+    const modalities = selected?.inputModalities;
     return !Array.isArray(modalities) || !modalities.length || modalities.includes('image');
 }
 
@@ -2733,8 +2782,8 @@ function updateEfforts() {
 function renderModelOptions() {
     const defaultModel = models.find(entry => entry.isDefault);
     model.replaceChildren(
-        new Option(defaultModel?.displayName || defaultModel?.model || uiText('Predeterminado'), ''),
-        ...models.map(entry => {
+        new Option(uiText('Automático'), automaticModelValue),
+        ...models.filter(entry => entry.model !== 'auto').map(entry => {
             const label = entry.displayName || entry.model;
             return new Option(entry === defaultModel ? label + uiText(' (selección explícita)') : label, entry.model);
         }),
@@ -2754,7 +2803,7 @@ function restoreEffort(value) {
 
 function updateModelPicker() {
     const selected = selectedModel();
-    const name = selected?.displayName || selected?.model || uiText('Modelo');
+    const name = model.value === automaticModelValue ? uiText('Automático') : selected?.displayName || selected?.model || uiText('Modelo');
     const defaultEffort = selected?.defaultReasoningEffort;
     const level = effort.value ? effort.selectedOptions[0]?.textContent : effortLabels().get(defaultEffort) ?? defaultEffort;
     const value = [name, level].filter(Boolean).join(' \u00b7 ');
@@ -2884,6 +2933,25 @@ input.addEventListener('keydown', event => {
     event.preventDefault();
     form.requestSubmit();
 });
+// Build the same suffix without formatting earlier turns that cannot fit.
+function submissionHistory(entry) {
+    if (!entry) return '';
+    const limit = 94000;
+    const parts = [];
+    let length = 0;
+    const start = entry.contextStart ?? 0;
+    for (let i = entry.records.length - 1; i >= start && length < limit; i--) {
+        const record = entry.records[i];
+        if (record.role === 'tool') continue;
+        const text = describeRecord(record);
+        if (parts.length) length += 2;
+        parts.push(text.slice(-limit));
+        length += text.length;
+    }
+    if (length < limit && entry.digest) parts.push(entry.digest.slice(-limit));
+    return parts.reverse().join('\n\n').slice(-limit);
+}
+
 function startSubmission(id, submission) {
     finishedConversation = undefined;
     submitting = true;
@@ -2905,8 +2973,7 @@ function startSubmission(id, submission) {
         get('connection-alert').hidden = false;
     }, 5000);
     updateControls();
-    const prior = [entry?.digest, ...(entry?.records ?? []).slice(entry?.contextStart ?? 0)
-        .filter(record => record.role !== 'tool').map(describeRecord)].filter(Boolean).join('\n\n').slice(-94000);
+    const prior = submissionHistory(entry);
     vscode.postMessage({
         type: 'send',
         conversation: entry?.runtimeId ?? id,
@@ -2930,7 +2997,7 @@ function submitComposer(action = 'send') {
     const id = conversation;
     const submission = {
         text: input.value, attachments, files: fileContext,
-        model: action === 'send' && activeProvider !== 'copilot' ? model.value : selectedModel()?.model ?? model.value,
+        model: model.value,
         effort: effort.value, permissionMode: selectedPermission(id),
     };
     promptHistory = undefined;
@@ -2980,6 +3047,15 @@ get('stop-background').addEventListener('click', () => {
 
 window.addEventListener('message', ({ data }) => {
     switch (data.type) {
+        case 'core-update':
+            updateCore.setAttribute('aria-busy', String(Boolean(data.busy)));
+            updateCore.dataset.tooltip = uiText(data.busy ? 'Actualizando AI-CORE…' : 'Actualizar AI-CORE');
+            if (data.available !== undefined) {
+                if (!data.available && document.activeElement === updateCore) setup.focus();
+                updateCore.hidden = !data.available;
+            }
+            updateCore.disabled = Boolean(data.busy);
+            break;
         case 'interface-language': {
             const preference = data.preference ?? data.language;
             if (languagePreference !== preference) {
@@ -3025,7 +3101,7 @@ window.addEventListener('message', ({ data }) => {
             showError(chatErrorSource, chatErrorTitle);
             renderAttachments();
             renderHistory();
-            updateHistoryExpansion(get('global-history'), 2);
+            renderVisibleGlobalCards();
             showInteraction(true);
             document.dispatchEvent(new Event('interface-language'));
             break;
@@ -3035,7 +3111,7 @@ window.addEventListener('message', ({ data }) => {
             capabilities = data.capabilities ?? capabilities;
             const preference = modelPreferences.get(activeProvider) ?? data.preference;
             const previousEffort = preference?.effort ?? effort.value;
-            const preferredModel = preference?.model ?? model.value;
+            const preferredModel = (preference ? preference.model : model.value) || automaticModelValue;
             models = data.models;
             renderModelOptions();
             if (models.some(entry => entry.model === preferredModel)) model.value = preferredModel;
@@ -3400,7 +3476,7 @@ window.addEventListener('message', ({ data }) => {
         case 'delta':
         case 'reply': {
             if (!turnStream) break;
-            const follow = conversation === turnConversation &&
+            const follow = data.type === 'reply' && conversation === turnConversation &&
                 transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
             if (!replies.has(data.item)) {
                 const reply = { ...addMessage(activeName, '', [], turnStream), role: 'assistant' };
@@ -3422,7 +3498,7 @@ window.addEventListener('message', ({ data }) => {
                     const keepAtEnd = conversation === turnConversation &&
                         transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
                     updateStreamingReply(reply.body, reply.text);
-                    refreshFileReferences();
+                    refreshFileReferences(turnStream);
                     if (keepAtEnd) transcript.scrollTop = transcript.scrollHeight;
                 });
             }
@@ -3459,12 +3535,12 @@ window.addEventListener('message', ({ data }) => {
             const elapsed = turnStatus ? data.durationMs ?? (performance.now() - turnStarted) : undefined;
             const completedReplies = new Map();
             const duration = elapsed !== undefined ? ' \u00b7 ' + turnDuration(elapsed) : '';
-            const result = uiText(outcome) + duration;
+            const result = uiText(completionLabel(outcome)) + duration;
             const completion = turnStatus && reportTurn(warning ? 'warn' : 'ok', elapsed, follow, outcome,
                 !!(data.interrupted || data.cancellationUnconfirmed || data.parallelWork || data.truncated));
             if (completion?.unread) backgroundTurnResults.set(finished, result);
             if (visible && !follow && completion) {
-                lastResult.textContent = uiText('Último cierre');
+                lastResult.textContent = uiText('Ver último resumen');
                 lastResult.hidden = false;
             }
             if (turnStatus && entry) {
@@ -3578,7 +3654,7 @@ window.addEventListener('message', ({ data }) => {
                 requestedModels = false;
                 requestedProviderHistory = false;
                 models = [];
-                model.replaceChildren(new Option(uiText('Predeterminado'), ''));
+                model.replaceChildren(new Option(uiText('Automático'), automaticModelValue));
                 updateEfforts();
                 openStart();
                 activeProvider = data.provider;
@@ -3624,6 +3700,7 @@ function localizeProvider(name, status) {
 }
 
 vscode.postMessage({ type: 'history-load' });
+vscode.postMessage({ type: 'check-core-update' });
 loadGlobalHistory();
 initRecovery();
 initContext();

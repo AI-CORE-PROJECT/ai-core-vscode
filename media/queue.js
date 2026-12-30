@@ -11,8 +11,8 @@ function queueProfile(item) {
     const model = item.model ? models.find(entry => entry.model === item.model) : models.find(entry => entry.isDefault);
     const permission = item.permissionMode ?? defaultApprovals?.[activeProvider];
     const label = providerPermissions()[activeProvider]?.options.find(([key]) => key === permission)?.[2];
-    const name = model?.displayName || item.model;
-    return { model, permission, label, name: name && item.effort ? name + ' · ' + item.effort : name };
+    const name = item.model === automaticModelValue ? uiText('Automático') : model?.displayName || item.model;
+    return { permission, label, name: name && item.effort ? name + ' · ' + item.effort : name };
 }
 
 function queueChip(symbol, label, warning, filename) {
@@ -285,10 +285,9 @@ function renderFollowUps() {
             row.append(trigger, actions);
             const context = document.createElement('div');
             context.className = 'queue-context';
-            const { model, permission, label, name } = profiles[index];
+            const { permission, label, name } = profiles[index];
             if (item.attachments.length) {
-                const blocked = (model?.capabilities?.images ?? capabilities.images) === false ||
-                    (model?.inputModalities?.length && !model.inputModalities.includes('image'));
+                const blocked = !modelAllowsImages(item.model ?? '');
                 context.append(queueChip('image', item.attachments.length +
                     (item.attachments.length === 1 ? uiText(' imagen') : uiText(' imágenes')),
                     blocked && uiText('El modelo de este mensaje no admite imágenes')));

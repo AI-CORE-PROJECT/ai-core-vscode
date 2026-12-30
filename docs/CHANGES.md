@@ -2,6 +2,18 @@
 
 ## 0.6.10
 
+- Keep the chat toolbar and composer at the panel edges when focus moves between messages and the draft.
+
+- Show a Lucide right arrow, plain repository mentions and inline measurements in chat. Rename the summary shortcut to **Ver último resumen**.
+
+- Preload chat scripts and build additional project and global history rows only when expanded.
+
+- Default to automatic model selection for each provider and remember explicit model choices.
+
+- Show a download action in the chat toolbar when the local AI-CORE repository has an update. [Chat guide](features/chat.md#update-ai-core)
+
+- Give Settings a continuous white surface in light themes and separate Account and Preferences sections with more space.
+
 - Align the pause and resume button with the right edge of the queue header.
 
 ## 0.6.9

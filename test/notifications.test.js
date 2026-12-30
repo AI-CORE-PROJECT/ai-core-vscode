@@ -3,6 +3,15 @@ const assert = require('node:assert/strict');
 const { turnNotification, showWindowsToast } = require('../src/notifications');
 const { setLanguage } = require('../media/language');
 
+test('Windows notifications wait for the last queued turn', () => {
+    const event = { type: 'turn.completed', status: 'warn' };
+    for (const mode of ['always', 'background', 'important']) {
+        for (const queued_remaining of [2, 1, 0]) {
+            assert.equal(Boolean(turnNotification(mode, { ...event, queued_remaining }, false)), queued_remaining === 0);
+        }
+    }
+});
+
 test('only final results notify, including short background tasks', () => {
     const result = { type: 'turn.completed', status: 'ok', duration_ms: 500 };
     assert.ok(turnNotification('background', result, false));
@@ -38,13 +47,14 @@ test('native toast keeps text separate from the command and reports delivery fai
     assert.equal(await showWindowsToast('project-test', text, uri, (exe, args, options, done) => done({ killed: true })), false);
 });
 
-test('completion shows localized metrics without including conversation contents', () => {
+test('completion uses the same localized label for success, warnings and errors', () => {
+    for (const [language, label] of [['es', 'Completado'], ['en', 'Completed'], ['zh-CN', '已完成']]) {
+        setLanguage(language);
+        for (const outcome of ['Completado', 'Completado con avisos', 'Error']) {
+            const event = { type: 'turn.completed', status: outcome === 'Completado' ? 'ok' : 'warn',
+                duration_ms: 65000, files_changed: 1, tests_summary: { passed: 3, failed: 0 }, outcome };
+            assert.equal(turnNotification('always', event, false).text, label);
+        }
+    }
     setLanguage('es');
-    const event = { type: 'turn.completed', status: 'ok', duration_ms: 65000, files_changed: 1, tests_summary: { passed: 3, failed: 0 }, outcome: 'synthetic' };
-    const notice = turnNotification('always', event, false);
-    assert.equal(notice.text, 'Turno completado · 1 min 5 s · 1 archivo modificado · 3 pruebas superadas');
-    setLanguage('en');
-    assert.match(turnNotification('always', event, false).text, /^Turn completed /);
-    setLanguage('zh-CN');
-    assert.match(turnNotification('always', event, false).text, /^回合已完成 /);
 });

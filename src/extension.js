@@ -14,6 +14,7 @@ const { codexQuotaWindows, readCodexAccount, readCodexUsage, readClaudeAccount, 
 const { linkPreview, remoteImagePreview } = require('./link-preview');
 const { registerFileIcons } = require('./file-icons');
 const { loadToolCatalog } = require('./tool-catalog');
+const { createCoreUpdater } = require('./core-update');
 const { catalog } = require('./capabilities');
 const { ClaudeChat, CopilotChat, claudeModes, copilotApprovalFlags } = require('./provider-chat');
 const { Checkpoints, identity } = require('./checkpoints');
@@ -372,6 +373,7 @@ function activate(context) {
     historyWrites = historyWrites.then(() => refreshHistoryIndex(isHistoryEnabled()
         ? history?.entries ?? context.workspaceState.get('chatHistory', []) : []));
     const toolCatalog = loadToolCatalog(join(homedir(), '.ai-core')).catch(() => []);
+    const coreUpdater = createCoreUpdater(join(homedir(), '.ai-core'));
     const reviewTurnFiles = registerTurnReview(vscode, context, openFileLink, notifyProject);
     let selected = incoming?.provider ?? context.globalState.get('activeProvider', 'codex');
     if (!Object.hasOwn(providers, selected)) selected = 'codex';
@@ -699,7 +701,7 @@ function activate(context) {
                     const approval = pending.some(item => item.status === 'needs_approval');
                     const label = approval ? uiText('Requiere aprobación') :
                         pending.some(item => item.status === 'needs_input') ? uiText('Esperando tu respuesta') :
-                        pending.some(item => item.status === 'warn') ? uiText('Completado con avisos') : uiText('Turnos pendientes de leer');
+                        uiText('Completado');
                     view.badge = pending.length ? { value: pending.length, tooltip: label } : undefined;
                     const showTitle = vscode.workspace.getConfiguration('aiCore').get('turnStatusInTitle', false);
                     view.description = showTitle && pending.length ? label : undefined;
@@ -709,8 +711,42 @@ function activate(context) {
                 });
                 view.onDidDispose(() => titleSettings.dispose());
                 let activePreviews = 0;
+                let coreUpdatePending = false;
+                async function checkCoreUpdate() {
+                    if (coreUpdatePending) return;
+                    const available = await coreUpdater.check();
+                    if (available !== undefined) publish({ type: 'core-update', available });
+                }
+                const coreUpdatePoll = setInterval(() => {
+                    if (view.visible) void checkCoreUpdate();
+                }, 15 * 60 * 1000);
                 const messages = view.webview.onDidReceiveMessage(async message => {
                     const chat = chats.get(selected);
+                    if (message?.type === 'check-core-update') {
+                        await checkCoreUpdate();
+                        return;
+                    }
+                    if (message?.type === 'update-core' && !coreUpdatePending) {
+                        coreUpdatePending = true;
+                        const update = coreUpdater.update();
+                        publish({ type: 'core-update', busy: true });
+                        const result = await update;
+                        coreUpdatePending = false;
+                        const available = ['dirty', 'diverged', 'failed'].includes(result);
+                        publish({ type: 'core-update', ...(result && { available }) });
+                        if (result === 'updated') {
+                            void vscode.window.showInformationMessage(uiText('AI-CORE actualizado.'));
+                        } else if (result === 'dirty') {
+                            void vscode.window.showWarningMessage(uiText('Guarda o aparta los cambios locales de AI-CORE antes de actualizar.'));
+                        } else if (result === 'diverged') {
+                            void vscode.window.showWarningMessage(uiText('La rama local de AI-CORE ha divergido de la remota. Revísala en Git antes de actualizar.'));
+                        } else if (result === 'failed') {
+                            void vscode.window.showWarningMessage(uiText('No se pudo actualizar AI-CORE. Comprueba la conexión y el estado del repositorio.'));
+                        } else if (result === 'unavailable') {
+                            void vscode.window.showWarningMessage(uiText('La configuración de actualización de AI-CORE ha cambiado.'));
+                        }
+                        return;
+                    }
                     if (['turn.started', 'turn.waiting', 'turn.completed', 'turn.acknowledged'].includes(message?.type)) {
                         const { thread_id, turn_id } = message;
                         if (typeof thread_id !== 'string' || typeof turn_id !== 'string') return;
@@ -1300,6 +1336,7 @@ function activate(context) {
                     interactions.cancel();
                     clearTimeout(completionTimer);
                     clearInterval(quotaPoll);
+                    clearInterval(coreUpdatePoll);
                     for (const event of fileEvents) event.dispose();
                     fileIcons.dispose();
                     fileWatcher.dispose();
@@ -1336,6 +1373,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
     </style>
     <link rel="stylesheet" href="${css}">
     <title>AI-CORE Chat</title>
+    ${[...modules, script].map(uri => `<link rel="preload" as="script" nonce="${nonce}" href="${uri}">`).join("\n")}
 </head>
 <body class="starting">
     <div id="startup">
@@ -1393,13 +1431,14 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <symbol id="icon-lucide-circle-gauge" viewBox="0 0 24 24"><path d="M15.6 2.7a10 10 0 1 0 5.7 5.7" /><circle cx="12" cy="12" r="2" /><path d="M13.4 10.6 19 5" /></symbol>
         <symbol id="icon-lucide-git-branch" viewBox="0 0 24 24"><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></symbol>
         <symbol id="icon-lucide-tag" viewBox="0 0 24 24"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z" /><circle cx="7.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
-        <symbol id="icon-lucide-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></symbol>
+        <symbol id="icon-lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7" /></symbol>
         <symbol id="icon-lucide-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></symbol>
         <symbol id="icon-lucide-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></symbol>
         <symbol id="icon-lucide-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></symbol>
         <symbol id="icon-lucide-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></symbol>
         <symbol id="icon-lucide-lightbulb" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" /><path d="M9 18h6" /><path d="M10 22h4" /></symbol>
         <symbol id="icon-lucide-circle-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /><path d="M12 17h.01" /></symbol>
+        <symbol id="icon-lucide-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" /></symbol>
         <symbol id="icon-lucide-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></symbol>
         <symbol id="icon-lucide-pin" viewBox="0 0 24 24"><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></symbol>
         <symbol id="icon-lucide-rocket" viewBox="0 0 24 24"><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" /><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09" /><path d="M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z" /><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05" /></symbol>
@@ -1442,6 +1481,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             </div>
             <button id="new" class="quiet" type="button" aria-label="Nueva conversaci&#243;n" data-tooltip="Nueva conversaci&#243;n">${icon("compose")}</button>
             <button id="open-help" class="quiet" type="button" aria-label="Ayuda" data-tooltip="Ayuda" aria-haspopup="dialog" aria-controls="help-dialog">${icon("lucide-circle-help")}</button>
+            <button id="update-core" class="quiet" type="button" aria-label="Actualizar AI-CORE" data-tooltip="Actualizar AI-CORE" hidden>${icon("lucide-download")}</button>
             <button id="setup" class="quiet" type="button" aria-label="Ajustes" data-tooltip="Ajustes" aria-expanded="false" aria-controls="settings">${icon("settings")}</button>
         </div>
     </header>
@@ -1735,7 +1775,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             </div>
             <div id="transcript" aria-label="Conversación"></div>
             <div class="scroll-end-anchor">
-                <button id="last-result" type="button" class="quiet" hidden>Último cierre</button>
+                <button id="last-result" type="button" class="quiet" hidden>Ver último resumen</button>
                 <button id="scroll-end" type="button" class="quiet" data-tooltip="Ir al último mensaje"
                     aria-label="Ir al último mensaje" aria-controls="transcript" hidden>${icon("send")}</button>
             </div>
@@ -1806,13 +1846,14 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                                 <button id="branch-context" type="button" class="quiet">${icon("lucide-message-square-plus")}<span>Nuevo chat con resumen</span></button>
                             </div>
                             <button id="model-picker" class="quiet" type="button" popovertarget="model-menu" data-tooltip="Cambiar el modelo y el esfuerzo de razonamiento">
-                                <span id="model-picker-name">Modelo</span>
+                                ${icon("lucide-bot")}
+                                <span id="model-picker-name">Automático</span>
                                 <span id="model-picker-effort" hidden></span>
                             </button>
                             <div id="model-menu" class="popup" popover>
                                 <button id="model-provider" class="quiet" type="button">Cambiar agente</button>
                                 <label for="model">Modelo</label>
-                                <select id="model"><option value="">Predeterminado</option></select>
+                                <select id="model"><option value="@auto">Automático</option></select>
                                 <label id="effort-label" for="effort" hidden>Esfuerzo</label>
                                 <select id="effort" hidden></select>
                             </div>
