@@ -64,6 +64,8 @@ function usesApiBilling(id, profile) {
     return Object.hasOwn(apiAccountPages, id) && /^(?:api[_-]?key|console)$/i.test(profile?.method ?? '');
 }
 
+const runtime = require('./provider-runtime');
+let storage;
 function executableFor(id) {
     const suffix = process.platform === 'win32' ? '.exe' : '';
     const name = providers[id].executable + suffix;
@@ -77,7 +79,7 @@ function executableFor(id) {
         const bundled = installation && join(installation.extensionPath, 'bin', os + '-' + arch, name);
         if (bundled && existsSync(bundled)) return bundled;
     }
-    return name;
+    return runtime.installed(storage, id) ?? name;
 }
 
 function workspaceDirectory() {
@@ -197,6 +199,7 @@ async function readFileContext(uri) {
 }
 
 function activate(context) {
+    storage = context.globalStorageUri.fsPath;
     function readLanguage() {
         const configured = vscode.workspace.getConfiguration('aiCore').get('interfaceLanguage', 'auto');
         const preference = ['es', 'en', 'zh-CN'].includes(configured) ? configured : 'auto';
@@ -378,6 +381,7 @@ function activate(context) {
     let selected = incoming?.provider ?? context.globalState.get('activeProvider', 'codex');
     if (!Object.hasOwn(providers, selected)) selected = 'codex';
     const accountTerminals = new Map();
+    const preparing = new Set();
     const pendingFiles = new Map();
     let deliverFile;
     context.subscriptions.push(
@@ -1373,8 +1377,28 @@ function activate(context) {
                         const provider = providers[id];
                         const args = provider[message.type];
                         const status = profiles.get(id)?.status;
-                        if (!args || !status || status === 'missing' ||
+                        if (!args || !status || preparing.has(id) || (message.type === 'login' && status === 'connected') ||
                             (message.type === 'logout' && !['connected', 'manual'].includes(status))) return;
+                        if (status === 'missing') {
+                            if (message.type !== 'login' || !vscode.workspace.isTrusted) return;
+                            if (vscode.workspace.getConfiguration('aiCore').inspect(id + 'Executable')?.globalValue) {
+                                void vscode.window.showErrorMessage(uiText('Corrige o elimina la ruta personalizada del ejecutable.'));
+                                return;
+                            }
+                            preparing.add(id);
+                            try {
+                                await vscode.window.withProgress({
+                                    location: vscode.ProgressLocation.Notification,
+                                    title: uiText('Preparando {provider}…').replace('{provider}', provider.name),
+                                }, () => runtime.prepare(storage, id));
+                            } catch {
+                                void vscode.window.showErrorMessage(uiText('No se pudo preparar el proveedor. Comprueba npm, la conexión y la compatibilidad del sistema.'));
+                                return;
+                            } finally {
+                                preparing.delete(id);
+                            }
+                            if (disposed || (id === selected && (activeTurn || chat?.active))) return;
+                        }
                         const session = accountTerminals.get(id);
                         if (session) {
                             session.terminal.show();
@@ -1390,8 +1414,23 @@ function activate(context) {
                                 ? [...args, '--web-flow'] : args,
                             cwd: homedir(),
                         });
-                        accountTerminals.set(id, { terminal, refresh: () => refresh(id) });
+                        const accountSession = { terminal, refresh: () => refresh(id) };
+                        accountTerminals.set(id, accountSession);
                         terminal.show(browserLogin);
+                        if (browserLogin) {
+                            const deadline = Date.now() + 300000;
+                            const pending = () => !disposed && accountTerminals.get(id) === accountSession;
+                            const checkLogin = async () => {
+                                if (!pending()) return;
+                                const result = await provider.read(executableFor(id)).catch(() => undefined);
+                                if (!pending()) return;
+                                if (result?.status === 'connected') {
+                                    accountTerminals.delete(id);
+                                    await refresh(id);
+                                } else if (Date.now() < deadline) setTimeout(checkLogin, 4000);
+                            };
+                            setTimeout(checkLogin, 3000);
+                        }
                         if (id === 'copilot' && message.type !== 'login') {
                             void notifyProject(message.type === 'logout'
                                 ? uiText('Usa /logout en Copilot CLI para cerrar sesi\u00f3n.')
@@ -1582,7 +1621,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             <p id="help-empty" role="status" hidden>Sin resultados. Prueba con otra palabra.</p>
             <details>
                 <summary>${icon("chevron")}${icon("lucide-plug")}<span>Primeros pasos y conexión</span></summary>
-                <p>Abre una carpeta de confianza en VS Code. Pulsa el nombre del proveedor o el engranaje, entra en Cuenta y elige Codex, Claude Code o GitHub Copilot. Instala su CLI si falta, inicia sesión y guarda los cambios. Pulsa Nueva conversación para empezar.</p>
+                <p>Abre una carpeta de confianza en VS Code. Pulsa el nombre del proveedor o el engranaje, entra en Cuenta y elige Codex, Claude Code o GitHub Copilot. Inicia sesión con el botón del proveedor y guarda los cambios. Pulsa Nueva conversación para empezar.</p>
             </details>
             <details>
                 <summary>${icon("chevron")}${icon("lucide-pen-line")}<span>Escribir, enviar y adjuntar</span></summary>
@@ -1672,7 +1711,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                     </div>
                     <p id="profile-description" hidden></p>
                     <div class="profile-actions">
-                        <button id="login" class="quiet popup-row" type="button" hidden>${icon("login")}<span>Iniciar sesi&#243;n en el navegador</span></button>
+                        <button id="login" class="quiet popup-row" type="button" hidden>${icon("login")}<span>Iniciar sesi&#243;n</span></button>
                         <button id="account-cli" class="quiet popup-row" type="button" hidden>${icon("terminal")}Ver o cambiar cuenta en Copilot CLI</button>
                     </div>
                 </section>
@@ -1894,7 +1933,8 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             <div id="compose-area" class="compose-area" hidden>
                 <div id="login-required" class="composer-notice" role="alert" hidden>
                     ${icon("lucide-triangle-alert")}
-                    <div class="notice-copy">Para poder enviar mensajes necesitas tener una sesión iniciada con un proveedor.</div>
+                    <div class="notice-copy">Para poder enviar mensajes necesitas tener una sesión iniciada con un proveedor.<div id="login-description" class="notice-description"></div></div>
+                    <button id="chat-login" class="quiet popup-row" type="button">${icon("login")}<span></span></button>
                 </div>
                 <div id="chat-error" class="composer-notice" hidden>
                     ${icon("lucide-triangle-alert")}

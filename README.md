@@ -47,9 +47,9 @@ If VS Code is already open, run **Developer: Reload Window** from the Command Pa
 
 ### Start your first chat
 
-1. Install and sign in to a [supported provider](#supported-providers).
+1. Have npm on PATH if you need to download a [supported provider](#supported-providers) client.
 2. Open a trusted workspace and select **AI-CORE CHAT** in the Activity Bar.
-3. In the AI-CORE sidebar, open **Settings → Account**, choose your provider and save your selection.
+3. In the AI-CORE sidebar, open **Settings → Account**, choose your provider, click its sign-in button and finish in the browser. Save your selection. Missing clients are downloaded privately on sign-in.
 4. Start a conversation. Use **+** to attach context, **Enter** to send and **Shift+Enter** for a new line.
 
 AI-CORE follows VS Code's display language by default. To choose English, Spanish or Simplified Chinese, open **Settings → Preferences** in the AI-CORE sidebar.

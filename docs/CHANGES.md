@@ -2,6 +2,8 @@
 
 ## 0.6.10
 
+- Show provider-specific sign-in buttons in chat and account settings, download missing clients privately with npm and detect browser sign-in automatically.
+
 - Match Help search to the VS Code theme and clarify preference groups with headings, icons and spacing between agents.
 
 - Show the selected model for each queued automatic message when the provider catalog allows it.

@@ -503,7 +503,7 @@ provider.addEventListener('change', () => {
 function statuses() {
     return {
         loading: [uiText('Consultando cuenta...'), ''],
-        missing: [uiText('CLI no disponible'), uiText('Instala el CLI del proveedor o configura la ruta de su ejecutable en VS Code.')],
+        missing: [uiText('Sin sesión iniciada'), uiText('Al iniciar sesión se descargará el cliente oficial con npm solo para esta extensión.')],
         signedOut: [uiText('Sin sesi\u00f3n iniciada'), ''],
         connected: [uiText('Conectado'), ''],
         manual: [uiText('Cuenta gestionada en Copilot CLI'), uiText('Abre Copilot CLI para consultar o cambiar la cuenta.')],
@@ -516,9 +516,21 @@ function updateAccountActions() {
     const status = accountProfiles.get(provider.value)?.status ?? 'loading';
     const locked = provider.value === appliedProvider && (busy || submitting);
     for (const id of ['login', 'logout', 'account-cli']) {
-        get(id).disabled = locked || status === 'loading' || status === 'missing';
+        get(id).disabled = locked || status === 'loading' || (status === 'missing' && id !== 'login');
     }
     get('refresh').disabled = locked || status === 'loading';
+}
+
+get('chat-login').addEventListener('click', () => {
+    if (!connected && !busy && !submitting && activeProvider) {
+        vscode.postMessage({ type: 'login', provider: activeProvider });
+    }
+});
+
+function renderLoginButton(login, id) {
+    login.querySelector('use').setAttribute('href', '#icon-provider-' + id);
+    login.querySelector('span').textContent = uiText('Iniciar sesión con {provider}')
+        .replace('{provider}', { codex: 'Codex', claude: 'Claude', copilot: 'GitHub Copilot' }[id]);
 }
 
 function renderAccount() {
@@ -555,7 +567,8 @@ function renderAccount() {
     get('profile-status').dataset.status = data.status;
     get('profile-description').textContent = description;
     get('profile-description').hidden = !description;
-    get('login').hidden = ['connected', 'missing', 'loading'].includes(data.status);
+    renderLoginButton(get('login'), id);
+    get('login').hidden = ['connected', 'loading'].includes(data.status);
     get('logout').hidden = !['connected', 'manual'].includes(data.status);
     get('account-cli').hidden = id !== 'copilot' || !['connected', 'manual'].includes(data.status);
     showAccountQuota(accountQuotas.get(id));
@@ -3871,6 +3884,8 @@ window.addEventListener('message', ({ data }) => {
 });
 
 function localizeProvider(name, status) {
+    renderLoginButton(get('chat-login'), activeProvider);
+    get('login-description').textContent = status === 'missing' ? statuses().missing[1] : '';
     get('model-provider').setAttribute('aria-label', uiText('Cambiar agente · ') + name);
     headerProvider.dataset.tooltip = uiText('Proveedor activo: ') + name;
     get('chat-status').textContent = status === 'loading' ? uiText('Consultando cuenta...')

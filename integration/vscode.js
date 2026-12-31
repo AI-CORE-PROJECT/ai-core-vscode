@@ -108,6 +108,8 @@ async function chat(provider) {
         send({ type: 'interface-language', language: 'es', preference: 'es' });
         send({ type: 'account-profile', provider, name: provider, status: 'signedOut' });
         check(input.disabled && !get('login-required').hidden, 'signed out composer');
+        check(get('chat-login').querySelector('use').getAttribute('href') === '#icon-provider-' + provider &&
+            get('chat-login').textContent.includes('Iniciar sesión con'), 'sign in from the composer');
         send({ type: 'account-profile', provider, name: provider, status: 'connected', plan: 'plus' });
         check(!input.disabled && get('login-required').hidden, 'signed in composer');
         const settingsDialog = get('settings');
@@ -210,8 +212,11 @@ async function chat(provider) {
             }
             send({ type: 'account-preview', provider: id, status: id === 'copilot' ? 'manual' : 'signedOut' });
             const login = get('login');
+            check(!login.hidden && !login.disabled, 'existing client sign-in ' + id);
+            send({ type: 'account-preview', provider: id, status: 'missing' });
             check(!login.hidden && !login.disabled &&
-                login.textContent.trim() === 'Iniciar sesión en el navegador' &&
+                login.textContent.trim() === 'Iniciar sesión con ' + ({ codex: 'Codex', claude: 'Claude', copilot: 'GitHub Copilot' })[id] &&
+                login.querySelector('use').getAttribute('href') === '#icon-provider-' + id &&
                 login.getBoundingClientRect().right <= accountCard.getBoundingClientRect().right,
                 'browser sign-in fits before saving ' + id);
         }

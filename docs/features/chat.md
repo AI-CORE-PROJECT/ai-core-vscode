@@ -68,7 +68,7 @@ In the AI-CORE sidebar, open **Ajustes** from the gear or the provider name in t
 
 When the active provider is signed out, the message field is disabled and the chat prompts you to sign in.
 
-You can sign in or sign out of the selected account before saving the provider selection. Choose Codex, Claude Code, or GitHub Copilot and click **Iniciar sesión en el navegador**. The provider CLI starts authentication. If the browser does not open automatically, follow the instructions in the VS Code terminal. Closing the terminal refreshes that provider's account. For Copilot, **Cerrar sesión** opens the CLI so you can run `/logout`.
+You can sign in or sign out of the selected account before saving the provider selection. Choose Codex, Claude Code, or GitHub Copilot and click the sign-in button with its logo. Missing clients are downloaded into extension storage using npm in a trusted workspace. The extension checks for a connected account for up to five minutes. The provider CLI starts authentication. If the browser does not open automatically, follow the instructions in the VS Code terminal. Closing the terminal refreshes that provider's account. For Copilot, **Cerrar sesión** opens the CLI so you can run `/logout`.
 
 | Provider           | Account and runtime                                                                                     | Model and permission controls                                                               |
 | ------------------ | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
