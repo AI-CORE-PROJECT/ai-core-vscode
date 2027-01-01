@@ -33,6 +33,10 @@ function inlineFile(text) {
 }
 
 const proseIcons = new Map([
+    ['🟢', 'circle-check', 'Completado', 'success'],
+    ['🔵', 'activity', 'En curso'],
+    ['🔴', 'circle-x', 'Bloqueado', 'error'],
+    ['🟠⚪', 'clock', 'Pendiente'],
     ['→', 'arrow-right', '→'],
     ['✅✔☑✓', 'circle-check', 'Correcto', 'success'],
     ['❌✖❎✗', 'circle-x', 'Error', 'error'],
@@ -42,6 +46,15 @@ const proseIcons = new Map([
     ['📌', 'pin', 'Nota'], ['🚀', 'rocket', 'Inicio'], ['✨', 'sparkles', 'Novedad'],
     ['🎯', 'target', 'Objetivo'], ['🔧', 'wrench', 'Ajustes'], ['📄', 'file-text', 'Archivo'],
 ].flatMap(([characters, ...spec]) => Array.from(characters, character => [character, spec])));
+
+const proseIconPattern = new RegExp('([' + [...proseIcons.keys()].join('') + ']\\uFE0F?)', 'gu');
+const tableStatuses = new Map([
+    ['completado', '🟢'], ['completed', '🟢'], ['已完成', '🟢'],
+    ['en curso', '🔵'], ['en progreso', '🔵'], ['in progress', '🔵'], ['进行中', '🔵'],
+    ['bloqueado', '🔴'], ['blocked', '🔴'], ['已阻塞', '🔴'],
+    ['pendiente', '🟠'], ['pending', '🟠'], ['待处理', '🟠'],
+    ['en revisión', '🕒'], ['in review', '🕒'], ['sin iniciar', '⚪'], ['not started', '⚪'],
+]);
 
 const measurement = /(?<![\p{L}\p{N}_:.\/])(?:(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?|\d+(?:[.,]\d+)?[ \t\u00a0]*(?:%|µs|ms|s|segs?|segundos?|seconds?|mins?|minutos?|minutes?|h|hrs?|horas?|hours?|días?|days?|[kmgt]?i?b(?:\/s)?|bytes?|px|rem|em|mm|cm|m|km|kg|g|°[cf]|[kmg]?hz))(?![\p{L}\p{N}_]|[.:]\d)/giu;
 
@@ -57,8 +70,13 @@ function appendMeasuredText(container, text) {
     if (start < text.length) container.append(text.slice(start));
 }
 
-function appendProse(container, text) {
-    const fragments = text.split(/([→✅✔☑✓❌✖❎✗⚠🟡ℹ💡❓⏳🕒📌🚀✨🎯🔧📄]\uFE0F?)/gu);
+function appendProse(container, text, measure = true) {
+    // Match whole emoji sequences before the single-character icon lookup.
+    text = text.replace(/\p{RGI_Emoji}|(?<!\S)(?:[:;]-?[\(\)DP]|->|=>)(?!\S)/gv, token => {
+        if (token === '->' || token === '=>') return '\u2192';
+        return proseIcons.has(token.replace(/\uFE0F$/, '')) ? token : '\u2728';
+    });
+    const fragments = text.split(proseIconPattern);
     let previousIcon;
     let spacing = '';
     for (const fragment of fragments) {
@@ -86,7 +104,8 @@ function appendProse(container, text) {
             glyph.append(icon('lucide-' + name));
             container.append(glyph);
         } else {
-            appendMeasuredText(container, fragment);
+            if (measure) appendMeasuredText(container, fragment);
+            else container.append(fragment);
         }
     }
     if (spacing) container.append(spacing);
@@ -215,6 +234,15 @@ function addTableRow(section, cells, tag, alignment) {
         cell.dataset.align = alignment[index];
         const value = cells[index] ?? '';
         if (proseIcons.has(value.replace(/\uFE0F?\*?$/, ''))) cell.className = 'status-cell';
+        const status = tag === 'td' && tableStatuses.get(value.toLowerCase());
+        if (status) {
+            const [name, , tone] = proseIcons.get(status);
+            const glyph = document.createElement('span');
+            glyph.className = 'prose-icon';
+            glyph.dataset.tone = tone || 'neutral';
+            glyph.append(icon('lucide-' + name));
+            cell.append(glyph, ' ');
+        }
         appendInline(cell, value);
         row.append(cell);
     }

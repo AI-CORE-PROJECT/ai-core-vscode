@@ -94,11 +94,15 @@ When Codex or Claude Code reports API authentication, the credit shortcut opens 
 
 ## Work plans
 
+When a visible plan card already shows the same steps and checkmarks, the reply omits the matching checklist. Other reply text and code samples remain visible.
+
 Choose **Solicitar plan** from the attachment menu, describe the task and send the draft. This asks the provider to return a numbered plan and wait. It does not change tool permissions. To create or edit a checklist in an existing chat, choose **Plan de trabajo** from the conversation menu. Enter one step per line. Review the steps before selecting **Aprobar y ejecutar**. If Claude is in Plan mode, select an execution mode first.
 
 When the workflow runs `work_plan.py`, the installed reducer sends each revision directly to the extension over a local Windows named pipe or Unix socket. The provider process must inherit `AI_CORE_PLAN_CHANNEL` and allow local IPC. No setup or console is required. Expand a step to inspect its prerequisites, acceptance criterion and evidence. A blocked step shows the reason. Only the engine's verified completion closes an engine plan. Resume sends the saved snapshot in the new turn. Approving a plan does not grant tool permissions.
 
 The latest revision is saved with each local chat history update. If direct delivery is unavailable, the extension checks successful reducer command results, then falls back to native or requested checklists. With history disabled, new plan updates stay in memory. It does not scan unrelated terminal output or monitor files in the workspace.
+
+Automatic progress cards appear for plans with at least three steps outside fast mode. Short plans still allow manual editing and required approval. During execution the plan stays above the scrolling conversation. When the turn ends, the same card moves below its activity summary. The newest plan opens automatically and remembers manual folding during the session. Older turns retain collapsed, read-only copies. **Modificar plan** requests a pause during execution and opens the editor once the turn stops. Save the revised steps and approve them to continue.
 
 The collapsible panel tracks steps reported by Codex, Claude TodoWrite or Copilot ACP. A provider can publish a plan during execution without waiting for approval. When live updates are unavailable, requested lists and matching final checklists can supply the steps. Verify outstanding steps manually. A successful turn alone does not complete the list.
 
@@ -256,7 +260,7 @@ Use **Tab** to focus an action and **Enter** to activate it. With focus inside a
 
 Agents should continue routine reads, isolated checks and small decisions covered by the conversation. Ask for input when a consequential choice, an action with side effects or a material departure from the agreed plan needs a decision. Present related choices together when the provider supports it. Each provider permission request is resolved separately within its original scope.
 
-Structured Codex questions and Claude Code **AskUserQuestion** requests appear one at a time. Select an option or enter a custom answer when offered. Use **Atrás** to review previous answers and **Responder** to submit. **Cancelar** dismisses the request without approving it. Questions in ordinary prose still use the chat composer. Copilot displays permission requests exposed through ACP.
+Structured Codex questions and Claude Code **AskUserQuestion** requests appear one at a time. Select an option or enter a custom answer when offered. Use **Atrás** to review previous answers and **Responder** to submit. **Cancelar** dismisses the request without approving it. A direct question at the end of a successful reply can also open the response card. Common confirmations offer **Sí** and **No** alongside a custom answer. Open questions accept free text. You can dismiss the card and use the composer. Copilot displays permission requests exposed through ACP.
 
 A compact banner above the composer distinguishes exhausted quota, temporary rate limits, a full context window and truncated output. It displays the provider's reported reset in local time when available. Confirmed quota exhaustion pauses sending, retries and queued messages for that provider. Drafts remain editable. **Actualizar** checks the account without sending a prompt. **Créditos y uso** opens the provider's usage page. **Cambiar proveedor** opens account settings.
 

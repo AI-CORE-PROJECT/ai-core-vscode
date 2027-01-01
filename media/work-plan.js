@@ -82,4 +82,35 @@ function receiveWorkSnapshot(entry, snapshot) {
     return true;
 }
 
-if (typeof module !== 'undefined') module.exports = { validWorkSnapshot, planTransport, receiveWorkSnapshot };
+function snapshotTurnPlan(entry) {
+    return structuredClone({
+        workPlan: entry.workPlan,
+        enginePlan: entry.workPlan.engine ? entry.enginePlan : undefined,
+    });
+}
+
+// Filter only a complete, matching checklist. Keep the original reply in history.
+function withoutPlanChecklist(text, steps) {
+    const lines = text.split('\n');
+    let fence;
+    for (let i = 0; i < lines.length; i++) {
+        const marker = /^\s*(\x60{3,}|~{3,})/.exec(lines[i])?.[1];
+        if (fence) {
+            if (marker?.startsWith(fence) && lines[i].trim() === marker) fence = undefined;
+            continue;
+        }
+        if (marker) { fence = marker; continue; }
+        if (!steps.length || !/^\s*[-*+\d]/.test(lines[i])) continue;
+        let end = i;
+        const matches = steps.every(step => {
+            while (end < lines.length && !lines[end].trim()) end++;
+            const row = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(.+)/.exec(lines[end++]);
+            return row && row[2].trim().replace(/\s+/g, ' ') === step.text &&
+                !!row[1].trim() === (step.status === 'completed');
+        });
+        if (matches) return [...lines.slice(0, i), ...lines.slice(end)].join('\n').trimEnd();
+    }
+    return text;
+}
+
+if (typeof module !== 'undefined') module.exports = { snapshotTurnPlan, validWorkSnapshot, planTransport, receiveWorkSnapshot, withoutPlanChecklist };

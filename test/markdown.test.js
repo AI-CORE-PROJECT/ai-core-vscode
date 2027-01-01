@@ -52,6 +52,21 @@ test('Adjacent equivalent status symbols share an icon within each message', () 
     assert.equal(body.textContent, ' Listo  Error  Aviso  Espera  ');
 });
 
+test('Table statuses use Lucide once and preserve literal code', () => {
+    const source = readFileSync(join(__dirname, '../media/markdown.js'), 'utf8');
+    const addRow = vm.runInNewContext(source + '\naddTableRow', {
+        document: { createElement: node }, icon: node, uiText: value => value,
+    });
+    const section = node('tbody');
+    const values = ['Completado', '🔵 En progreso', '🔴 Bloqueado', '🟠 Pendiente', '⚪ Sin iniciar', '`🟢`'];
+    addRow(section, values, 'td', values.map(() => 'start'));
+    const cells = section.children[0].children;
+    assert.deepEqual(cells.slice(0, 5).map(cell => cell.children[0].children[0].tag),
+        ['lucide-circle-check', 'lucide-activity', 'lucide-circle-x', 'lucide-clock', 'lucide-clock']);
+    assert.deepEqual(cells.map(cell => cell.textContent.trim()),
+        ['Completado', 'En progreso', 'Bloqueado', 'Pendiente', 'Sin iniciar', '🟢']);
+});
+
 test('Branch and commit icons appear inside inline references', () => {
     const source = readFileSync(join(__dirname, '../media/markdown.js'), 'utf8');
     const render = vm.runInNewContext(source + '\nrenderReply', {
@@ -85,6 +100,18 @@ test('Branch and commit icons appear inside inline references', () => {
         '0.4.5',
         'src/chat.js',
     ]);
+});
+
+test('History uses Lucide icons without formatting measurements or leaving emoji fragments', () => {
+    const source = readFileSync(join(__dirname, '../media/markdown.js'), 'utf8');
+    const append = vm.runInNewContext(source + '\nappendProse', {
+        document: { createElement: node }, icon: node, uiText: value => value,
+    });
+    const preview = node('span');
+    append(preview, '\u2705 Listo en 4 ms -> panel \u{1F469}\u200D\u{1F4BB}', false);
+    assert.equal(preview.textContent, ' Listo en 4 ms  panel ');
+    assert.deepEqual(preview.children.filter(child => child.tag).map(child => child.children[0].tag),
+        ['lucide-circle-check', 'lucide-arrow-right', 'lucide-sparkles']);
 });
 
 test('Rich replies render the sample structure and keep HTML attributes inert', () => {

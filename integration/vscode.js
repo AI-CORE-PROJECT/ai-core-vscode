@@ -809,10 +809,13 @@ async function chat(provider) {
         check(immediate.isConnected && [...transcript.querySelectorAll('.user-message')].filter(node =>
             node.textContent.includes('Sample turn')).length === 1, 'confirmation reuses the visible message');
         send({ type: 'work-plan', steps: [{ step: 'Inspect fixture', status: 'completed' }, { step: 'Check fixture', status: 'inProgress' }] });
+        check(!get('work-plan') && !historicalPlan(snapshotTurnPlan(currentEntry())), 'two steps stay hidden');
+        send({ type: 'work-plan', steps: [{ step: 'Inspect fixture', status: 'completed' },
+            { step: 'Check fixture', status: 'inProgress' }, { step: 'Report results', status: 'pending' }] });
         const planPanel = get('work-plan');
-        check(planPanel.open && !planPanel.hidden && planPanel.querySelector('progress').position === 0.5 &&
-            planPanel.querySelector('li.inProgress').textContent === 'Check fixture', 'live work plan');
-        send({ type: 'work-plan', steps: [{ content: 'Inspect fixture', status: 'completed' }, { content: 'Check fixture', status: 'completed' }] });
+        check(planPanel.open && !planPanel.hidden && transcript.previousElementSibling === planPanel && planPanel.querySelector('summary').textContent.includes('1/3') &&
+            planPanel.querySelector('li.inProgress').textContent.includes('Check fixture'), 'live work plan');
+        send({ type: 'work-plan', steps: [{ content: 'Inspect fixture', status: 'completed' }, { content: 'Check fixture', status: 'completed' }, { content: 'Report results', status: 'completed' }] });
         planPanel.open = false;
         const runningMode = previousSubmission.permissionMode;
         const alternate = modes.findIndex(([mode]) => mode !== runningMode);
@@ -888,7 +891,8 @@ async function chat(provider) {
         check(document.activeElement === input && !input.value && get('send').disabled &&
             !get('send').hidden && getComputedStyle(get('send')).opacity === '1', 'completed turn restores composer');
         const completedCard = transcript.querySelector('.turn-review:not(.historical-file-review)');
-        check(completedCard && completedCard.previousElementSibling.matches('.turn-activity') &&
+        check(completedCard && transcript.contains(planPanel) && completedCard.previousElementSibling === planPanel &&
+            planPanel.previousElementSibling.matches('.turn-activity') &&
             completedCard.querySelector('.composer-file-directory').textContent === 'example/' &&
             completedCard.querySelector('.composer-file-totals').textContent === get('composer-file-totals').textContent &&
             completedCard.querySelector('.composer-file-diff') && completedCard.querySelector('[data-action="actions"]'),
@@ -1017,7 +1021,15 @@ async function chat(provider) {
         send({ ...command, status: 'failed', exitCode: 1 });
         check(!activity.open && !activity.querySelector('details[open]'), 'failure respects manual collapse');
         offerTextQuestion(id, fence + 'text\\nExample?\\n- A\\n- B');
-        check(!asyncQuestions.size, 'no prompts from fenced code');
+        offerTextQuestion(id, fence + 'text\\n¿Quieres continuar?');
+        offerTextQuestion(id, '> ¿Quieres continuar?');
+        offerTextQuestion(id, 'Resultado de ejemplo: ¿Quieres continuar?');
+        check(!asyncQuestions.size, 'no prompts from code, quotes or examples');
+        offerTextQuestion(id, '¿Qué carpeta prefieres?');
+        showInteraction();
+        check(!card.hidden && !card.querySelector('input[type=radio]') && card.querySelector('input[type=text]'),
+            'direct question accepts free text');
+        [...card.querySelectorAll('button')].find(button => button.textContent === 'Cancelar').click();
         offerTextQuestion(id, '¿Qué formato prefieres?\\n\\n1. Markdown\\n2. Texto');
         showInteraction();
         check(!card.hidden && card.querySelectorAll('input[type=radio]').length === 2, 'portable choice card');
@@ -1050,10 +1062,16 @@ async function chat(provider) {
         check(completedGroup.open && completedGroup.querySelector('.activity-batch[open]') &&
             !completedGroup.querySelector('.activity-batch:not([open])'), 'one click reveals completed steps');
         send({ type: 'sent', text: previousSubmission.text, images: [] });
+        send({ type: 'reply', item: 'confirm', text: 'Plan listo.\\n\\n¿Quieres que quede **fija arriba** durante la ejecución?' });
+        check(card.hidden, 'no confirmation while streaming');
         send({ type: 'done' });
+        check(!card.hidden && card.querySelector('legend').textContent === '¿Quieres que quede fija arriba durante la ejecución?' &&
+            [...card.querySelectorAll('input[type=radio]')].map(option => option.value).join() === 'Sí,No' &&
+            card.querySelector('input[type=text]'), 'final confirmation without a list');
+        [...card.querySelectorAll('button')].find(button => button.textContent === 'Cancelar').click();
         get('edit-plan').click();
         const planInput = planPanel.querySelector('textarea');
-        planInput.value = 'Inspect fixture\\nVerify changes';
+        planInput.value = 'Inspect fixture\\nApply changes\\nVerify changes';
         planInput.dispatchEvent(new Event('input'));
         planPanel.querySelector('.notice-primary').click();
         check(currentEntry().workPlan.state === 'review' && !submitting, 'plan waits for approval');
@@ -1061,9 +1079,14 @@ async function chat(provider) {
             planPanel.querySelector('.notice-primary').click();
             check(previousSubmission?.runPlan && previousSubmission.text.includes('Verify changes'), 'approved step submission');
             send({ type: 'sent', text: previousSubmission.text, images: [] });
-            planPanel.querySelectorAll('button')[mode === 'pause-plan' ? 0 : 1].click();
+            if (mode === 'pause-plan') planPanel.querySelector('summary button').click();
+            else planPanel.querySelectorAll('.notice-actions button')[1].click();
             check(stopMode === mode, 'plan interruption requested');
             send({ type: 'done', interrupted: true });
+            if (mode === 'pause-plan') {
+                check(planPanel.querySelector('textarea')?.value.includes('Verify changes'), 'edit after pause');
+                planPanel.querySelector('.notice-actions .quiet').click();
+            }
             check(currentEntry().workPlan.state === (mode === 'pause-plan' ? 'paused' : 'cancelled') &&
                 !submitting && input.value === draft.text, 'plan interruption preserves draft');
         }
@@ -1075,6 +1098,18 @@ async function chat(provider) {
             planId: 'sample-plan', state: 'ready', revision: 3,
             steps: [{ id: 'check', title: 'Validate', step: 'Validate', dependsOn: [],
                 acceptance: 'Fixture parses', status: 'completed', evidence: 'Parsed' }] };
+        send({ ...snapshot, planId: 'short-plan', mode: 'fast' });
+        check(!get('work-plan') && !historicalPlan(snapshotTurnPlan(currentEntry())), 'fast plan stays hidden');
+        send({ ...snapshot, revision: 1, steps: [...snapshot.steps,
+            { id: 'run', title: 'Run', step: 'Run', dependsOn: ['check'], acceptance: 'Ready',
+                status: 'pending', blocked: 'Fixture unavailable' },
+            { id: 'end', title: 'End', step: 'End', dependsOn: ['run'], acceptance: 'Done', status: 'pending' }] });
+        check(planPanel.open && planPanel.querySelector('summary').textContent.includes('1/3') &&
+            planPanel.querySelector('[role=status]').textContent === uiText('Error') &&
+            planPanel.querySelector('li.error small').textContent === 'Fixture unavailable', 'blocked plan step');
+        snapshot.steps.push(
+            { id: 'run', title: 'Run', step: 'Run', dependsOn: ['check'], acceptance: 'Ready', status: 'completed', evidence: 'Ran' },
+            { id: 'end', title: 'End', step: 'End', dependsOn: ['run'], acceptance: 'Done', status: 'completed', evidence: 'Done' });
         send(snapshot);
         send({ ...snapshot, revision: 2 });
         send({ type: 'work-plan', steps: [{ step: 'Native fallback', status: 'pending' }] });
@@ -1089,6 +1124,25 @@ async function chat(provider) {
         send({ type: 'done' });
         check(currentEntry().workPlan.state === 'done' && planPanel.textContent.includes('Fixture verified'),
             'engine verification closes plan');
+        renderTranscript();
+        const priorPlan = [...transcript.querySelectorAll('.work-plan')].at(-2);
+        check(priorPlan && !priorPlan.open && priorPlan.textContent.includes('Parsed') &&
+            !priorPlan.textContent.includes('Fixture verified') && !priorPlan.querySelector('button') &&
+            planPanel.open && planPanel.querySelector('footer').textContent.includes('Fixture verified'),
+            'prior plan remains independent after resume and redraw');
+        const lightHost = document.createElement('div');
+        lightHost.className = 'vscode-light';
+        lightHost.style.cssText = '--surface-card:#fafafa;--text-primary:#252525;--text-secondary:#626262;--border-subtle:#ddd';
+        const lightPlan = planPanel.cloneNode(true);
+        lightPlan.removeAttribute('id');
+        lightHost.append(lightPlan);
+        document.body.append(lightHost);
+        check(getComputedStyle(lightPlan).backgroundColor === 'rgb(250, 250, 250)' &&
+            getComputedStyle(lightPlan).color === 'rgb(37, 37, 37)' &&
+            getComputedStyle(lightPlan.querySelector('.done')).color === 'rgb(20, 102, 55)' &&
+            getComputedStyle(lightPlan.querySelector('footer')).color === getComputedStyle(lightPlan.querySelector('small')).color,
+            'light plan follows chat colors and keeps evidence readable');
+        lightHost.remove();
         const probe = fileIcon('sample.js');
         document.body.append(probe);
         const deadline = performance.now() + 4000;

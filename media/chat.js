@@ -2181,9 +2181,25 @@ function renderTranscript(latestState = null, scrollToEnd = true, completedRepli
     let promptIndex = -1;
     const records = currentEntry()?.records ?? [];
     const lastPrompt = records.findLastIndex(isPrompt);
+    const planReplies = new Map();
+    let lastReply;
+    for (const record of records) {
+        if (isPrompt(record)) lastReply = undefined;
+        if (record.role === 'assistant') lastReply = record;
+        if (record.label !== 'Estado del turno') continue;
+        const saved = record.planCard;
+        if (lastReply && showPlanProgress(saved) && (!saved.workPlan.engine || validWorkSnapshot(saved.enginePlan))) {
+            const text = withoutPlanChecklist(lastReply.text, workSteps(saved.workPlan.steps));
+            if (text !== lastReply.text) planReplies.set(lastReply, text);
+        }
+        lastReply = undefined;
+    }
     records.forEach((record, index) => {
         if (record.role !== 'tool') {
-            const article = addRecord(record, index, completedReplies?.get(record));
+            const filtered = planReplies.get(record);
+            if (filtered === '') return;
+            const article = filtered === undefined ? addRecord(record, index, completedReplies?.get(record)) :
+                addRecord({ ...record, text: filtered }, index);
             if (isPrompt(record)) {
                 activity = undefined;
                 prompt = article;
@@ -2206,6 +2222,13 @@ function renderTranscript(latestState = null, scrollToEnd = true, completedRepli
             if (files.length) {
                 const historical = promptIndex < lastPrompt || conversation === turnConversation;
                 activity.group.after(turnFileReview(files, promptIndex, records[promptIndex]?.sentAt, historical));
+            }
+            if (record.planCard) {
+                const card = historicalPlan(record.planCard);
+                if (card) {
+                    activity.group.after(card);
+                    if (index === records.length - 1) card.dataset.latestPlan = '';
+                }
             }
             if (record.completion) showCompletion(activity, record.completion, record.status.split(' · ')[0]);
             activity.group.classList.add('activity-completed');
@@ -2244,6 +2267,7 @@ function renderTranscript(latestState = null, scrollToEnd = true, completedRepli
     if (conversation === turnConversation && turnStream) {
         transcript.append(turnStream);
     }
+    renderWorkPlan();
     if (turnStream || completedReplies?.size) refreshFileReferences();
     get('welcome').hidden = !!transcript.childElementCount || !conversation;
     if (scrollToEnd) scrollTranscriptToEnd();
@@ -2400,7 +2424,6 @@ function openConversation(id, removing = false, targetTurn) {
     }
     cancelDictation();
     conversation = id;
-    renderWorkPlan();
     lastResult.hidden = true;
     acknowledgeTurn(id, 'click');
     backgroundTurnResults.delete(id);
@@ -2595,8 +2618,8 @@ function renderHistoryList() {
         button.type = 'button';
         button.className = 'quiet history-open';
         const title = document.createElement('strong');
-        title.textContent = entry.title;
-        title.dataset.tooltip = entry.title;
+        appendProse(title, entry.title, false);
+        title.dataset.tooltip = title.textContent.trim();
         const meta = document.createElement('span');
         meta.className = 'history-meta';
         historyProvider(meta, entry.provider, conversationProviderNames[entry.provider], conversationProviderNames[entry.originProvider]);
@@ -2619,8 +2642,8 @@ function renderHistoryList() {
         }
         const preview = document.createElement('span');
         preview.className = 'history-preview';
-        preview.textContent = historySnippet(entry.records.findLast(record => record.text)?.text ?? '') ||
-            historySnippet(entry.preview ?? '') || uiText('Mensaje con adjuntos');
+        appendProse(preview, historySnippet(entry.records.findLast(record => record.text)?.text ?? '') ||
+            historySnippet(entry.preview ?? '') || uiText('Mensaje con adjuntos'), false);
         button.append(title, meta, preview);
         button.addEventListener('click', () => openWithConversationProvider(id));
         const row = document.createElement('div');
@@ -2763,8 +2786,8 @@ function renderGlobalHistoryCards(history, entries) {
         button.type = 'button';
         button.className = 'quiet history-open';
         const title = document.createElement('strong');
-        title.textContent = entry.title;
-        title.dataset.tooltip = entry.title;
+        appendProse(title, entry.title, false);
+        title.dataset.tooltip = title.textContent.trim();
         const meta = document.createElement('span');
         meta.className = 'history-meta';
         historyProvider(meta, entry.provider, entry.providerName, entry.originProviderName);
@@ -2781,7 +2804,7 @@ function renderGlobalHistoryCards(history, entries) {
             if (snippet) {
                 const preview = document.createElement('span');
                 preview.className = 'history-preview';
-                preview.textContent = snippet;
+                appendProse(preview, snippet, false);
                 button.append(preview);
             }
         }
@@ -3199,6 +3222,7 @@ function startSubmission(id, submission) {
     turnResults.delete(id);
     previousSubmission = submission;
     delete previousSubmission.engineReceived;
+    delete previousSubmission.hasPlan;
     // Keep unconfirmed content out of history and reuse the same bubble on retry.
     if (!pendingMessage) {
         pendingMessage = addMessage('You', submission.text, submission.attachments.map(item => item.url),
@@ -3627,12 +3651,21 @@ window.addEventListener('message', ({ data }) => {
             const entry = conversations.get(id);
             if (data.resumeId) entry.resumeId = data.resumeId;
             if (previousSubmission.runPlan || previousSubmission.requestPlan) checkpointPlan(entry);
-            if (previousSubmission.runPlan && entry.workPlan) entry.workPlan.state = 'running';
+            if (previousSubmission.runPlan && entry.workPlan) {
+                delete entry.workPlan.failed;
+                entry.workPlan.state = 'running';
+            }
             if (previousSubmission.requestPlan && entry.workPlan) {
                 previousSubmission.priorPlan = entry.workPlan;
                 delete entry.workPlan;
             }
-            if (visible) renderWorkPlan();
+            if (visible) {
+                const current = transcript.querySelector('[data-latest-plan]');
+                const saved = entry.records.at(-1)?.planCard;
+                const archived = current && saved && historicalPlan(saved);
+                if (archived) current.replaceWith(archived);
+                else current?.remove();
+            }
             previousSubmission.index = entry.records.length;
             const userRecord = {
                 id: crypto.randomUUID(), role: 'user', text: data.text, images: data.images, context: previousSubmission.files,
@@ -3657,6 +3690,7 @@ window.addEventListener('message', ({ data }) => {
             if (visible) transcript.append(turnStream);
             turnActivity = createTurnActivity(turnStream, true);
             turnStatus = turnActivity.status;
+            if (visible) renderWorkPlan();
             backgroundTurnResults.delete(id);
             if (previousSubmission.queueTotal) {
                 turnStatus.textContent = uiText('Iniciando mensaje de la cola') + ' · 1 ' + uiText('de') + ' ' + previousSubmission.queueTotal;
@@ -3796,6 +3830,7 @@ window.addEventListener('message', ({ data }) => {
                 if (entry.workPlan?.state !== 'running') checkpointPlan(entry);
                 entry.workPlan = { steps, state: 'running' };
             }
+            previousSubmission.hasPlan = true;
             if (turnConversation === conversation) renderWorkPlan();
             saveHistory();
             break;
@@ -3909,6 +3944,12 @@ window.addEventListener('message', ({ data }) => {
                 if (data.truncated) meta.push(uiText('L\u00edmite de generaci\u00f3n alcanzado'));
                 entry.records.push({ role: 'tool', label: 'Estado del turno', status: outcome + duration, durationMs: elapsed, completion, detail: meta.join('\n') });
                 finishWorkPlan(entry, warning, finished);
+                if (entry.workPlan && (previousSubmission?.hasPlan || previousSubmission?.runPlan ||
+                    (previousSubmission?.requestPlan && entry.workPlan !== previousSubmission.priorPlan))) {
+                    if (data.error && entry.workPlan.state !== 'done') entry.workPlan.failed = true;
+                    entry.records.at(-1).planCard = snapshotTurnPlan(entry);
+                    delete entry.planDraft;
+                }
                 updateConversation(entry);
                 saveHistory();
             }
@@ -3946,6 +3987,10 @@ window.addEventListener('message', ({ data }) => {
             }
             flushRecovery();
             if (visible) renderWorkPlan();
+            if (editAfterPause === finished) {
+                editAfterPause = undefined;
+                if (visible && !data.cancellationUnconfirmed && !data.parallelWork) editWorkPlan();
+            }
             finishedConversation = finished;
             dispatchFollowUp(finished);
             renderHistory();

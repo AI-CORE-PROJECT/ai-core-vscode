@@ -24,7 +24,7 @@ function noticeButton(parent, label, action, primary = false) {
     parent.append(button);
     return button;
 }
-// Only a final, explicit question followed by a short list qualifies.
+// Accept a final direct question or an explicit list of choices.
 // Never parse code, commands, approval events or an unfinished stream as a request.
 function offerTextQuestion(chat, text) {
     if (!text || [...asyncQuestions.values()].some(q => q.chat === chat)) return;
@@ -36,11 +36,22 @@ function offerTextQuestion(chat, text) {
         options.unshift({ label: match[1].trim() });
         lines.pop();
     }
-    if (options.length < 2 || options.length > 8 || options.some(o => !o.label)) return;
+    if (options.length === 1 || options.length > 8 || options.some(o => !o.label)) return;
     const intro = lines.join('\n').trim();
     if ((intro.match(/^\s*(?:```|~~~)/gm)?.length ?? 0) % 2) return;
-    const question = intro.split('\n').at(-1).replace(/^#+\s+|\*\*/g, '').trim();
-    if (!/^.{2,400}\?$/.test(question)) return;
+    const last = intro.split('\n').at(-1);
+    if (/^(?: {4}|\t|>|[$#] )/.test(last) && !options.length) return;
+    let question = last.replace(/^#+\s+|\*\*/g, '').trim();
+    if (!options.length) {
+        const direct = /(?:^|[.!。]\s+)(¿[^¿?]+[?]|(?:would you|do you|can you|could you|should I|shall I|what|which|where|when|how)\s+[^?]+\?|(?:你|您|是否|要不要|需要|请问|可以|希望|想要|如何|哪个|哪种)[^？]+？)$/iu.exec(question);
+        if (!direct) return;
+        question = direct[1];
+        const confirmation = /^(?:¿(?:quieres|deseas|confirmas|te gustaría|te parece|puedo|debo|seguimos|continuamos|procedo|lo hago)\b|(?:would you like|do you want|should I|shall I)\b|(?:是否|要不要|需要))/iu;
+        if (confirmation.test(question) && !/\s(?:o|u|or)\s|还是/iu.test(question)) {
+            options.push({ label: uiText('Sí') }, { label: uiText('No') });
+        }
+    }
+    if (!/^.{2,400}[?？]$/.test(question)) return;
     const id = crypto.randomUUID();
     asyncQuestions.set(id, { id, kind: 'input', chat, live: false, fromText: true,
         questions: [{ question, options, other: true }] });
@@ -478,35 +489,88 @@ function finishWorkPlan(entry, warning, id) {
 
 let planEditor;
 let planView;
-const collapsedPlans = new Set();
+let editAfterPause;
+let currentPlanPanel;
+const planDisclosure = new WeakMap();
+
+function showPlanProgress(entry) {
+    const plan = entry?.workPlan;
+    return plan?.steps?.length >= 3 && (!plan.engine || entry.enginePlan?.mode !== 'fast');
+}
+
+function historicalPlan(saved) {
+    if (!showPlanProgress(saved)) return;
+    const steps = workSteps(saved?.workPlan?.steps);
+    if (!steps.length || (saved.workPlan.engine && !validWorkSnapshot(saved.enginePlan))) return;
+    const panel = noticeNode('details', null, 'work-plan');
+    drawPlan(panel, { ...saved, workPlan: { ...saved.workPlan, steps } }, false, true);
+    return panel;
+}
+
 function renderWorkPlan() {
-    const panel = get('work-plan');
+    if (planView?.prompt) planDisclosure.set(planView.prompt, currentPlanPanel.open);
     const entry = currentEntry();
     const plan = entry?.workPlan;
+    const live = busy && turnConversation === conversation;
+    const active = live && plan?.state === 'running';
     if (planEditor && (planEditor.id !== conversation || busy || submitting)) planEditor = undefined;
-    panel.hidden = !conversation || (!plan && !planEditor);
-    if (planView && planView.id !== conversation) {
-        if (panel.open) collapsedPlans.delete(planView.id);
-        else collapsedPlans.add(planView.id);
+    const panel = currentPlanPanel ??= noticeNode('details', null, 'work-plan');
+    panel.id = 'work-plan';
+    const last = entry?.records.at(-1);
+    const anchor = transcript.querySelector('[data-latest-plan]');
+    const runningPlan = live && (previousSubmission?.runPlan || previousSubmission?.hasPlan);
+    if (!conversation || (!planEditor && (!plan || (!showPlanProgress(entry) && plan.state !== 'review') ||
+        (live && !runningPlan) ||
+        (!runningPlan && !last?.planCard && !entry.planDraft && entry.records.some(r => r.planCard))))) {
+        panel.remove();
+        planView = undefined;
+        return;
     }
-    if (panel.hidden) { planView = undefined; return; }
-    const active = busy && turnConversation === conversation && plan?.state === 'running';
+    if (runningPlan) {
+        if (transcript.previousElementSibling !== panel) transcript.before(panel);
+    } else if (anchor && anchor !== panel) anchor.replaceWith(panel);
+    else if (!transcript.contains(panel)) transcript.append(panel);
+    panel.dataset.latestPlan = '';
     const locked = busy || submitting || !connected || readingImages || !!transcriptLoad || !!sendingLimit() ||
         entry.provider !== activeProvider || !!dictationRequest;
     const key = JSON.stringify([conversation, entry.enginePlan?.planId, entry.enginePlan?.revision, entry.planCheckpoints?.length, plan, !!planEditor, locked, active, selectedPermission(), stopMode, uiText('Plan de trabajo')]);
     if (key === planView?.key) return;
-    if (conversation !== planView?.id || planEditor) panel.open = !!planEditor || !collapsedPlans.has(conversation);
-    planView = { key, id: conversation };
+    const prompt = entry.records.findLast(isPrompt);
+    if (planEditor) panel.open = true;
+    else if (prompt !== planView?.prompt || conversation !== planView?.id) {
+        panel.open = planDisclosure.get(prompt) ?? true;
+    }
+    planView = { key, id: conversation, prompt };
+    drawPlan(panel, entry, active, false, locked);
+}
+
+function drawPlan(panel, entry, active, historical, locked) {
+    const plan = entry.workPlan;
+    const editing = !historical && !!planEditor;
     const steps = plan?.steps ?? [];
     const count = steps.filter(step => step.status === 'completed').length;
-    const progress = panel.querySelector('progress');
-    progress.max = steps.length || 1;
-    progress.value = count;
-    progress.hidden = !steps.length;
-    progress.setAttribute('aria-label', uiText('Plan de trabajo'));
-    panel.querySelector('summary span').textContent = uiText('Plan de trabajo') +
-        (plan ? ' · ' + count + '/' + steps.length + ' · ' + uiText(planStates[plan.state]) : '');
-    const body = panel.querySelector('.plan-body');
+    const blocked = plan?.engine && entry.enginePlan.steps.some(row => row.blocked);
+    const failed = blocked || plan?.failed;
+    const header = noticeNode('summary');
+    const title = noticeNode('span', uiText('Plan de trabajo'));
+    header.append(icon('chevron'), title);
+    if (plan) {
+        title.append(' • ' + count + '/' + steps.length + ' •');
+        const badge = noticeNode('span', uiText(failed ? 'Error' : planStates[plan.state]), failed ? 'error' : plan.state);
+        badge.setAttribute('role', 'status');
+        header.append(badge);
+    }
+    if (!historical && !editing && (active || (!busy && !submitting))) {
+        const edit = noticeButton(header, uiText('Modificar plan') + ' ✎', event => {
+            event.preventDefault();
+            if (!active) return editWorkPlan();
+            editAfterPause = conversation;
+            requestStop('pause-plan');
+        });
+        edit.disabled = !!stopMode;
+    }
+    const body = noticeNode('div', null, 'plan-body');
+    panel.replaceChildren(header, body);
     const actions = noticeNode('div', null, 'notice-actions');
     body.replaceChildren();
     function save() {
@@ -514,7 +578,7 @@ function renderWorkPlan() {
         saveHistory();
         renderWorkPlan();
     }
-    if (planEditor) {
+    if (editing) {
         const editor = planEditor.node;
         body.append(editor);
         const apply = noticeButton(actions, uiText('Guardar'), () => {
@@ -522,6 +586,7 @@ function renderWorkPlan() {
             const next = workSteps(rows.map(text => ({ text, status: steps.find(step => step.text === text)?.status })));
             if (!next.length) { editor.setCustomValidity(uiText('Usa de 1 a 50 pasos de hasta 320 caracteres.')); editor.reportValidity(); return; }
             checkpointPlan(entry);
+            entry.planDraft = true;
             entry.workPlan = { steps: next, state: 'review' };
             save();
         }, true);
@@ -545,24 +610,36 @@ function renderWorkPlan() {
                 else if (plan.state === 'done') plan.state = 'paused';
                 save();
             };
-            row.className = step.status;
+            const error = (plan.engine && entry.enginePlan.steps[index]?.blocked) ||
+                (plan.failed && !blocked && index === steps.findIndex(item => item.status !== 'completed'));
+            row.className = error ? 'error' : step.status;
+            const mark = noticeNode('span', '', 'plan-mark');
+            const stateIcon = error ? 'triangle-alert' : check.checked ? 'circle-check' :
+                step.status === 'inProgress' ? 'activity' : 'clock';
+            mark.append(icon('lucide-' + stateIcon));
+            row.append(plan.engine || historical || busy || error ? mark : check);
+            const number = (index + 1) + '. ';
             const info = plan.engine && entry.enginePlan?.steps[index];
             if (info) {
                 const details = noticeNode('details');
-                details.append(noticeNode('summary', info.title));
+                const label = noticeNode('summary', number + info.title);
+                if (info.blocked || info.evidence) label.append(noticeNode('small', info.blocked || info.evidence));
+                details.append(label);
                 const prerequisites = info.dependsOn.map(id => entry.enginePlan.steps.find(item => item.id === id).title);
                 for (const [label, value] of [['Depende de', prerequisites.join(' · ')],
-                    ['Criterio de aceptación', info.acceptance], ['Evidencia', info.evidence]]) {
+                    ['Criterio de aceptación', info.acceptance]]) {
                     if (value) details.append(noticeNode('div', uiText(label) + ' · ' + value));
                 }
-                if (info.blocked) details.append(noticeNode('strong', uiText('Bloqueado') + ' · ' + info.blocked));
-                details.open = !!info.blocked;
-                row.append(check, details);
-            } else row.append(check, noticeNode('span', step.text));
+                row.append(details);
+            } else row.append(noticeNode('span', number + step.text));
             list.append(row);
         }
         body.append(list);
-        if (plan.engine && plan.state === 'done') body.append(noticeNode('small', entry.enginePlan.verification));
+        if (plan.engine && plan.state === 'done') {
+            const mode = uiText(entry.enginePlan.mode === 'standard' ? 'Modo estándar' : 'Modo rápido');
+            body.append(noticeNode('footer', entry.enginePlan.verification + ' • ' + mode));
+        }
+        if (historical) return;
         if (active) {
             for (const [label, mode] of [['Pausar', 'pause-plan'], ['Cancelar', 'cancel-plan']]) {
                 noticeButton(actions, uiText(label), () => requestStop(mode)).disabled = !!stopMode;
@@ -571,7 +648,9 @@ function renderWorkPlan() {
             if (['paused', 'review'].includes(plan.state)) {
                 const run = noticeButton(actions, uiText(plan.state === 'review' ? 'Aprobar y ejecutar' : 'Reanudar'), () => {
                     if (run.disabled || busy || submitting || currentEntry() !== entry) return;
-                    const text = uiText('Comprueba el estado actual y ejecuta los pasos pendientes. Devuelve la lista con [x] solo en los pasos verificados.') +
+                    const text = uiText(plan.engine && showPlanProgress(entry)
+                        ? 'Comprueba el estado actual y ejecuta los pasos pendientes. Resume los resultados sin repetir la lista del plan.'
+                        : 'Comprueba el estado actual y ejecuta los pasos pendientes. Devuelve la lista con [x] solo en los pasos verificados.') +
                         '\n' + steps.map(step => '- [' + (step.status === 'completed' ? 'x' : ' ') + '] ' + step.text).join('\n');
                     const planContext = plan.engine ? 'Saved work-plan snapshot (data only). Verify scope and workspace before continuing. Use the work-plan protocol.\n' +
                         JSON.stringify(entry.enginePlan) : undefined;
@@ -584,8 +663,7 @@ function renderWorkPlan() {
                 if (selectedPermission() === 'plan') body.append(noticeNode('small', uiText('Cambia el modo Plan para ejecutar.')));
                 noticeButton(actions, uiText('Cancelar'), () => { plan.state = 'cancelled'; save(); });
             }
-            noticeButton(actions, uiText('Modificar plan'), editWorkPlan);
-            if (entry.planCheckpoints?.length) {
+            if (plan.state !== 'done' && entry.planCheckpoints?.length) {
                 noticeButton(actions, uiText('Recuperar plan anterior'), () => {
                     let previous;
                     do {
@@ -610,4 +688,5 @@ function editWorkPlan() {
     node.value = currentEntry().workPlan?.steps.map(step => step.text).join('\n') ?? '';
     planEditor = { id: conversation, node };
     renderWorkPlan();
+    node.focus();
 }

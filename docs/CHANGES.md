@@ -2,6 +2,17 @@
 
 ## 0.6.10
 
+- Display Lucide icons in conversation titles and previews, plan steps, replies and table statuses.
+
+- Use the same Lucide chevron for [work plans](features/chat.md#work-plans) and activity summaries.
+
+- Scroll wide chat tables horizontally and tall tables vertically. Keep headers opaque while scrolling and wrap long cell contents.
+- Keep plan headers opaque and suppress duplicate [plan checklists](features/chat.md#work-plans).
+
+- Show the [response card](features/chat.md#questions-and-usage-limits) for direct closing questions even without a list of choices.
+
+- Use the file review card colors for work plans in light themes. Hide automatic progress for fast plans and plans with fewer than three steps. Keep [work plans](features/chat.md#work-plans) pinned during execution and save them with each reply, including step evidence, blocked steps and an option to pause and edit.
+
 - Receive versioned work plans directly from the local engine, fall back to provider command results and restore their evidence and dependencies with chat history.
 
 - Track provider plans in the chat and review, pause, resume or restore saved checklists.

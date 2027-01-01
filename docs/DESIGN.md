@@ -31,7 +31,7 @@ text is available. The chat continues to show bounded tool previews instead
 of including raw MCP request payloads in the transcript.
 
 
-Chat prose uses the Lucide right arrow for → and leaves repository mentions as plain text. Times and measurements use inline code styling.
+Use Lucide SVG icons throughout the UI, including history, plans and chat replies. Never use emoji, emoticons, ASCII art or Unicode characters as icons. Preserve literal code and stored messages. Common status labels in table cells keep their text and display a Lucide icon. Chat prose uses the Lucide right arrow for → and leaves repository mentions as plain text. Times and measurements use inline code styling.
 Consecutive equivalent symbols in plain text share one icon.
 Inline Git references show the icon inside the code background. Branch names such as
 `fix/chat-rich-text-recovery` use a branch icon and commit hashes use a tag icon.

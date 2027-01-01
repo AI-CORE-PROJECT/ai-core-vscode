@@ -1008,6 +1008,7 @@ function activate(context) {
                         const attachedContext = readBounded(message.context, message.planContext ? 263000 : 128000);
                         const prior = readBounded(message.prior, 96000);
                         const instructions = [readBounded(message.instructions, 4000),
+                            'Never use emoji, emoticons or ASCII art as icons. Write plain status labels in tables. The chat renders Lucide icons. Preserve literal content and follow explicit user requests.',
                             'When the enabled workflow uses work_plan.py, run it directly for each revision and leave its single JSON output line intact. The reducer publishes directly to the inherited local channel. Command output is a fallback. Do not copy it into chat.',
                             'For work updates, lead the final answer with actual results, verified checks and pending work. End with a next step when useful. Respect the requested output format.']
                             .filter(Boolean).join('\n');
@@ -1716,7 +1717,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             </details>
             <details>
                 <summary>${icon("chevron")}${icon("lucide-shield-check")}<span>Permisos y aprobaciones</span></summary>
-                <p>Elige el modo junto a los adjuntos. Manual pide confirmación para las acciones que controla el proveedor. Los modos automáticos delegan parte de la revisión. El acceso completo permite más acciones sin preguntar. En Ajustes → Preferencias defines el valor inicial por agente. Puedes cambiarlo mientras trabaja para los siguientes mensajes.</p>
+                <p>Elige el modo junto a los adjuntos. Manual pide confirmación para las acciones que controla el proveedor. Los modos automáticos delegan parte de la revisión. El acceso completo permite más acciones sin preguntar. En Ajustes / Preferencias defines el valor inicial por agente. Puedes cambiarlo mientras trabaja para los siguientes mensajes.</p>
             </details>
             <details>
                 <summary>${icon("chevron")}${icon("lucide-list-ordered")}<span>Cola, redirección y parada</span></summary>
@@ -1744,11 +1745,11 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             </details>
             <details>
                 <summary>${icon("chevron")}${icon("lucide-circle-gauge")}<span>Cuota, créditos y límites</span></summary>
-                <p>El indicador superior muestra el porcentaje disponible más bajo de los periodos vigentes o el saldo de créditos. Pasa el cursor para ver cada periodo y su renovación. En Ajustes → Cuenta puedes consultar el plan. Si agotas la cuota, la cola espera a que vuelva a estar disponible. Si llenas el contexto, compacta la conversación.</p>
+                <p>El indicador superior muestra el porcentaje disponible más bajo de los periodos vigentes o el saldo de créditos. Pasa el cursor para ver cada periodo y su renovación. En Ajustes / Cuenta puedes consultar el plan. Si agotas la cuota, la cola espera a que vuelva a estar disponible. Si llenas el contexto, compacta la conversación.</p>
             </details>
             <details>
                 <summary>${icon("chevron")}${icon("lucide-languages")}<span>Idioma, avisos y recuperación</span></summary>
-                <p>En Ajustes → Preferencias elige idioma, avisos de Windows y guardado local. Guarda los cambios. El historial local permite recuperar borradores y colas. Si el envío tarda cinco segundos, Reintentar solicita cancelar el intento pendiente. Si perdiste la conexión durante una tarea, comprueba su resultado antes de repetirla.</p>
+                <p>En Ajustes / Preferencias elige idioma, avisos de Windows y guardado local. Guarda los cambios. El historial local permite recuperar borradores y colas. Si el envío tarda cinco segundos, Reintentar solicita cancelar el intento pendiente. Si perdiste la conexión durante una tarea, comprueba su resultado antes de repetirla.</p>
             </details>
         </div>
     </dialog>
@@ -2003,10 +2004,6 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <button id="chat-find-next" class="quiet" type="button" aria-label="Resultado siguiente" data-tooltip="Siguiente (Enter)">${icon("chevron")}</button>
                 <button id="chat-find-close" class="quiet" type="button" aria-label="Cerrar búsqueda" data-tooltip="Cerrar (Esc)">${icon("close")}</button>
             </div>
-            <details id="work-plan" hidden>
-                <summary><span role="status"></span><progress></progress></summary>
-                <div class="plan-body"></div>
-            </details>
             <div id="transcript" aria-label="Conversación"></div>
             <div class="scroll-end-anchor">
                 <button id="last-result" type="button" class="quiet" hidden>Ver último resumen</button>

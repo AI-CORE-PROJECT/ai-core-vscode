@@ -2030,13 +2030,16 @@ body.vscode-dark .history-date-fields input { color-scheme: dark; }
 .message-body table {
     border-collapse: separate;
     border-spacing: 0;
-    max-inline-size: 100%;
+    inline-size: max-content;
+    max-inline-size: none;
     font-variant-numeric: tabular-nums;
     white-space: normal;
     line-height: 1.45;
 }
 .message-body :is(th, td) {
     max-inline-size: 35ch;
+    overflow: hidden;
+    white-space: normal;
     padding: 7px 10px;
     text-align: start;
     vertical-align: middle;
@@ -2044,10 +2047,19 @@ body.vscode-dark .history-date-fields input { color-scheme: dark; }
 }
 .message-body :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--border-subtle); }
 .message-body tbody tr + tr td { border-block-start: 1px solid var(--border-subtle); }
-.message-body th {
+.message-body :is(th, td) :is(a, code, span) {
+    max-inline-size: 100%;
+    min-inline-size: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.message-body thead {
     position: sticky;
     inset-block-start: 0;
-    z-index: 1;
+    z-index: 2;
+    background: Canvas;
+}
+.message-body th {
     font-weight: 600;
     background-color: Canvas;
     background-image: linear-gradient(var(--surface-card), var(--surface-card)),
@@ -2079,7 +2091,7 @@ body.vscode-dark .history-date-fields input { color-scheme: dark; }
 .prose-icon[data-tone="success"] { color: var(--vscode-testing-iconPassed, var(--vscode-gitDecoration-addedResourceForeground)); }
 .prose-icon[data-tone="error"] { color: var(--vscode-errorForeground); }
 .prose-icon[data-tone="warning"] { color: var(--vscode-editorWarning-foreground); }
-.message-body td.status-cell { text-align: center; white-space: nowrap; }
+.message-body td.status-cell { text-align: center; }
 .code-string { color: var(--vscode-debugTokenExpression-string); }
 .code-number { color: var(--vscode-debugTokenExpression-number); }
 .code-keyword { color: var(--vscode-debugTokenExpression-name); }
@@ -2363,26 +2375,88 @@ body.vscode-dark .history-date-fields input { color-scheme: dark; }
 .message-body summary { cursor: pointer; }
 .math-block { overflow-x: auto; }
 
-#work-plan {
-    margin: 6px 12px;
-    flex: 0 1 auto;
-    min-height: 34px;
+#work-plan:has(+ #transcript) {
+    isolation: isolate;
+    margin: 6px clamp(12px, 4vw, 28px);
     max-height: 34vh;
     overflow: auto;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--chat-radius);
-    background: var(--surface-card);
 }
-#work-plan li details { min-width: 0; }
-#work-plan li summary { cursor: pointer; }
-#work-plan li details div { color: var(--text-secondary); font-weight: normal; margin-top: 4px; }
-#work-plan > summary { padding: 8px 10px; cursor: pointer; font-weight: 600; }
-#work-plan progress { width: 100%; height: 5px; display: block; margin-top: 6px; accent-color: var(--vscode-progressBar-background); }
-#work-plan .plan-body { padding: 0 10px 8px; }
-#work-plan ol { margin: 0; padding: 0; }
-#work-plan li { display: flex; gap: 7px; padding: 4px 0; align-items: flex-start; overflow-wrap: anywhere; }
-#work-plan li input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; }
-#work-plan .completed > span, #work-plan .completed summary { color: var(--text-secondary); text-decoration: line-through; }
-#work-plan .inProgress { color: var(--vscode-textLink-foreground); font-weight: 600; }
-#work-plan textarea { resize: vertical; width: 100%; font: inherit; background: var(--surface-muted); color: inherit; }
-#work-plan .notice-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#work-plan:has(+ #transcript) > summary {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background-color: Canvas;
+    background-image: linear-gradient(var(--plan-background), var(--plan-background));
+}
+.work-plan {
+    --plan-background: #1e1d1c;
+    margin: 10px 0;
+    background: var(--plan-background);
+    color: #e3e3e3;
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 8px;
+    flex: none;
+    overflow-wrap: anywhere;
+    --plan-muted: #8a8a8a;
+}
+.work-plan > summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 10px 12px;
+    cursor: pointer;
+    font-weight: 600;
+}
+.work-plan:not([open]) > summary > .ui-icon { transform: rotate(-90deg); }
+.work-plan [role=status] { border-radius: 12px; padding: 2px 7px; background: #ffffff0d; }
+.work-plan .done { background: #132d20; color: #82d6ad; }
+.work-plan > summary button { margin-left: auto; color: var(--plan-muted); font-weight: normal; }
+.work-plan > summary button:hover { color: #eee; background: #ffffff0a; }
+.work-plan .plan-body { padding: 10px 14px; border-top: 1px solid #ffffff14; }
+.work-plan ol { margin: 0; padding: 0; }
+.work-plan li { display: flex; gap: 8px; padding: 6px 0; align-items: flex-start; }
+.work-plan li details { min-width: 0; }
+.work-plan li summary { cursor: pointer; list-style: none; }
+.work-plan li summary:hover { color: white; }
+.work-plan li input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; }
+.work-plan .pending { color: #888; }
+.work-plan .error, .work-plan .error small { color: #ff9778; }
+.plan-mark { flex: 0 0 14px; text-align: center; }
+.completed > .plan-mark { color: #82d6ad; }
+.work-plan .inProgress .plan-mark { color: #eab587; font-weight: bold; }
+@media (prefers-reduced-motion: no-preference) {
+    .work-plan:has(> summary .running) .inProgress .plan-mark { animation: plan-pulse 1s ease-in-out infinite alternate; }
+}
+@keyframes plan-pulse { to { opacity: .25; } }
+.work-plan small, .work-plan li details div, .work-plan footer {
+    display: block;
+    font-size: 11px;
+    color: var(--plan-muted);
+    margin-top: 4px;
+    font-weight: normal;
+}
+.work-plan footer { margin-top: 10px; padding-top: 9px; border-top: 1px solid #ffffff14; }
+.work-plan textarea { resize: vertical; width: 100%; font: inherit; background: var(--surface-muted); color: inherit; }
+.work-plan .notice-actions:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+
+.vscode-light .work-plan {
+    --plan-background: var(--surface-card);
+    --plan-muted: color-mix(in srgb, var(--text-secondary) 75%, var(--text-primary));
+    border-color: var(--border-subtle);
+    color: var(--text-primary);
+}
+.vscode-light .work-plan :is(.plan-body, footer) { border-color: var(--border-subtle); }
+.vscode-light .work-plan [role=status] { background: color-mix(in srgb, currentColor 8%, transparent); }
+.vscode-light .work-plan .done,
+.vscode-light .work-plan .completed > .plan-mark { color: #146637; }
+.vscode-light .work-plan .inProgress .plan-mark { color: #855000; }
+.vscode-light .work-plan .pending { color: var(--plan-muted); }
+.vscode-light .work-plan .error,
+.vscode-light .work-plan .error small { color: #a3311d; }
+.vscode-light .work-plan > summary button:hover,
+.vscode-light .work-plan li summary:hover {
+    color: var(--text-primary);
+    background: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, currentColor 8%, transparent));
+}
+.vscode-light .work-plan textarea { color: var(--vscode-input-foreground, var(--text-primary)); }
