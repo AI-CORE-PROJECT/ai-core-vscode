@@ -32,7 +32,7 @@ hiding the panel cancels listening.
 
 ## Update AI-CORE
 
-Opening chat and keeping it visible triggers checks at startup and every 15 minutes.
+The extension checks both components once per activation. Reopening chat reuses the result.
 **Actualizar extensión** appears if either component has changes. It checks the
 extension repository’s main commit against the revision embedded by VSCE.
 Installation requires Git, Node.js, npm, repository access and registry access.
@@ -318,7 +318,7 @@ Queued messages run automatically with the permissions chosen for each message.
 
 With **Guardar historial local** enabled, eligible captures linked to saved chat records survive a restart for up to seven days within the same 200-pair and 24 MiB limits. Open a saved turn to review or revert its files. Save a reverted file to make **Rehacer** available after restart. AI-CORE checks the current file before editing. Disabling local history clears stored captures.
 
-Open the context percentage beside the model to inspect reported tokens. The local summary contains editable extracts of the first and most recent messages. **Compactar contexto** keeps the transcript and starts a fresh session on the next send with the summary as prior context. **Nuevo chat con resumen** prepares an unsent draft. No summarization request is made.
+Open the context ring beside the three-dot menu in the conversation header to inspect reported tokens. The local summary contains editable extracts of the first and most recent messages. **Compactar contexto** keeps the transcript and starts a fresh session on the next send with the summary as prior context. **Nuevo chat con resumen** prepares an unsent draft. No summarization request is made.
 
 AI-CORE attempts native continuation on the next explicit send for listed Codex threads, Claude sessions and Copilot sessions with ACP loading support. Ephemeral Codex sessions use bounded local history after restart. A lost connection can leave an action running remotely. Check the result before retrying.
 

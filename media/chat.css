@@ -840,7 +840,6 @@ textarea { margin: 0; resize: vertical; min-height: 42px; max-height: 28vh; bord
 #context-picker svg { width: 21px; height: 21px; fill: none; stroke-width: 2.5; }
 .context-track { stroke: var(--border-subtle); }
 #context-ring { stroke: var(--vscode-progressBar-background, var(--chat-accent)); }
-#context-menu { position-area: block-start span-inline-start; }
 #context-menu > * { display: block; width: 100%; margin-block: 6px; }
 :is(#attach-menu, #model-menu, #context-menu) {
     position: fixed;
@@ -851,6 +850,7 @@ textarea { margin: 0; resize: vertical; min-height: 42px; max-height: 28vh; bord
     max-height: 45vh;
     overflow: auto;
 }
+#context-menu { position-area: block-end span-inline-start; margin: 5px 0 0; }
 #attach-menu { position-area: block-start span-inline-end; }
 #model-menu { position-area: block-start span-inline-start; }
 #model-menu label { display: block; margin: 4px 0; }

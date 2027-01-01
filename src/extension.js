@@ -383,6 +383,10 @@ function activate(context) {
     const toolCatalog = loadToolCatalog(join(homedir(), '.ai-core')).catch(() => []);
     const extensionUpdater = createExtensionUpdater(vscode, context.extensionPath);
     const coreUpdater = createCoreUpdater(join(homedir(), '.ai-core'));
+    let coreUpdatePending = false;
+    let updateAvailable = false;
+    const startupCheck = Promise.all([coreUpdater.check(), extensionUpdater.check()])
+        .then(results => { updateAvailable = results.some(Boolean); });
     const reviewTurnFiles = registerTurnReview(vscode, context, openFileLink, notifyProject);
     let selected = incoming?.provider ?? context.globalState.get('activeProvider', 'codex');
     if (!Object.hasOwn(providers, selected)) selected = 'codex';
@@ -737,19 +741,6 @@ function activate(context) {
                 });
                 view.onDidDispose(() => titleSettings.dispose());
                 let activePreviews = 0;
-                let coreUpdatePending = false;
-                let checking;
-                async function checkCoreUpdate() {
-                    if (coreUpdatePending) return;
-                    if (checking) return checking;
-                    checking = Promise.all([coreUpdater.check(), extensionUpdater.check()])
-                        .then(results => publish({ type: 'core-update', available: results.some(Boolean) }))
-                        .finally(() => { checking = undefined; });
-                    return checking;
-                }
-                const coreUpdatePoll = setInterval(() => {
-                    if (view.visible) void checkCoreUpdate();
-                }, 15 * 60 * 1000);
                 const speechRoot = join(context.globalStorageUri.fsPath, 'whisper');
                 let preparingSpeech = false;
                 async function prepareSpeech(quality) {
@@ -833,17 +824,18 @@ function activate(context) {
                     }
                     const chat = chats.get(selected);
                     if (message?.type === 'check-core-update') {
-                        await checkCoreUpdate();
+                        await startupCheck;
+                        publish({ type: 'core-update', available: updateAvailable, busy: coreUpdatePending });
                         return;
                     }
                     if (message?.type === 'update-core' && !coreUpdatePending) {
                         coreUpdatePending = true;
-                        await checking;
+                        await startupCheck;
                         publish({ type: 'core-update', busy: true });
                         const [result, extension] = await Promise.all([coreUpdater.update({ fromButton: true }), extensionUpdater.update()]);
                         coreUpdatePending = false;
-                        const available = extension === 'failed' || ['dirty', 'diverged', 'failed'].includes(result);
-                        publish({ type: 'core-update', available });
+                        updateAvailable = extension === 'failed' || ['dirty', 'diverged', 'failed'].includes(result);
+                        publish({ type: 'core-update', available: updateAvailable });
                         if (extension === 'updated') {
                             void vscode.window.showInformationMessage(uiText('Actualización de la extensión completada. Vuelve a abrir VS Code o recarga la ventana para ver los cambios.'));
                         } else if (extension === 'failed') {
@@ -1539,7 +1531,6 @@ function activate(context) {
                     interactions.cancel();
                     clearTimeout(completionTimer);
                     clearInterval(quotaPoll);
-                    clearInterval(coreUpdatePoll);
                     for (const event of fileEvents) event.dispose();
                     fileIcons.dispose();
                     fileWatcher.dispose();
@@ -1712,7 +1703,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             <p id="help-empty" role="status" hidden>Sin resultados. Prueba con otra palabra.</p>
             <details>
                 <summary>${icon("chevron")}${icon("lucide-download")}<span>Actualizaciones</span></summary>
-                <p>Al abrir el chat y cada 15 minutos mientras esté visible, se buscan cambios en main. Pulsa Actualizar extensión para instalar las actualizaciones disponibles de la extensión y de AI-CORE. La extensión requiere Git, Node.js y npm. El botón permite descargar cambios del núcleo incluso con git_fetch desactivado. Mantén limpia la rama local.</p>
+                <p>Solo se buscan actualizaciones al iniciar la extensión. Pulsa Actualizar extensión para instalar las actualizaciones disponibles de la extensión y de AI-CORE. La extensión requiere Git, Node.js y npm. El botón permite descargar cambios del núcleo incluso con git_fetch desactivado. Mantén limpia la rama local.</p>
                 <p>Cuando termine la instalación, vuelve a abrir VS Code o ejecuta Developer: Reload Window desde la paleta de comandos para ver los cambios.</p>
             </details>
             <details>
@@ -1993,6 +1984,17 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <button id="back" class="quiet" type="button" aria-label="Volver al historial" data-tooltip="Volver al historial">${icon("back")}</button>
                 ${icon("conversation")}
                 <h1 id="conversation-title"></h1>
+                <button id="context-picker" type="button" class="quiet" popovertarget="context-menu" aria-label="Opciones de contexto">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <circle class="context-track" cx="12" cy="12" r="9"/>
+                        <circle id="context-ring" cx="12" cy="12" r="9" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 12 12)"/>
+                    </svg>
+                </button>
+                <div id="context-menu" class="popup" popover>
+                    <strong>Contexto</strong>
+                    <button id="compact-context" type="button" class="quiet">${icon("lucide-minimize-2")}<span>Compactar contexto</span></button>
+                    <button id="branch-context" type="button" class="quiet">${icon("lucide-message-square-plus")}<span>Nuevo chat con resumen</span></button>
+                </div>
                 <details id="chat-actions">
                     <summary class="quiet" aria-label="Acciones de la conversaci&#243;n" data-tooltip="Acciones de la conversación">${icon("ellipsis")}</summary>
                     <div class="popup chat-actions">
@@ -2083,17 +2085,6 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                         <input id="files" type="file" multiple hidden>
                         <div id="composer-permissions"></div>
                         <div class="model-controls">
-                            <button id="context-picker" type="button" class="quiet" popovertarget="context-menu" aria-label="Opciones de contexto">
-                                <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <circle class="context-track" cx="12" cy="12" r="9"/>
-                                    <circle id="context-ring" cx="12" cy="12" r="9" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 12 12)"/>
-                                </svg>
-                            </button>
-                            <div id="context-menu" class="popup" popover>
-                                <strong>Contexto</strong>
-                                <button id="compact-context" type="button" class="quiet">${icon("lucide-minimize-2")}<span>Compactar contexto</span></button>
-                                <button id="branch-context" type="button" class="quiet">${icon("lucide-message-square-plus")}<span>Nuevo chat con resumen</span></button>
-                            </div>
                             <button id="model-picker" class="quiet" type="button" popovertarget="model-menu" data-tooltip="Cambiar el modelo y el esfuerzo de razonamiento">
                                 ${icon("lucide-bot")}
                                 <span id="model-picker-name">Automático</span>
