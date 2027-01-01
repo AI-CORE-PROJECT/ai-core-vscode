@@ -478,8 +478,15 @@ window.addEventListener('message', ({ data }) => {
     notificationsSetting.disabled = false;
     refreshSettingsForm();
 });
+const signingOut = new Set();
+let chooseAfterLogout = false;
+let signingInProvider;
 for (const [id, type] of [['login', 'login'], ['logout', 'logout'], ['account-cli', 'account']]) {
     get(id).addEventListener('click', () => {
+        if (type === 'logout') {
+            signingOut.add(provider.value);
+            updateAccountActions();
+        }
         vscode.postMessage({ type, provider: provider.value });
     });
 }
@@ -516,9 +523,53 @@ function updateAccountActions() {
     const status = accountProfiles.get(provider.value)?.status ?? 'loading';
     const locked = provider.value === appliedProvider && (busy || submitting);
     for (const id of ['login', 'logout', 'account-cli']) {
-        get(id).disabled = locked || status === 'loading' || (status === 'missing' && id !== 'login');
+        get(id).disabled = locked || signingOut.has(provider.value) || status === 'loading' || (status === 'missing' && id !== 'login');
     }
     get('refresh').disabled = locked || status === 'loading';
+}
+
+const welcome = get('sign-in-dialog');
+const signInButtons = [...welcome.querySelectorAll('[data-sign-in]')];
+let selectingAccount = false;
+welcome.addEventListener('cancel', event => event.preventDefault());
+for (const button of signInButtons) {
+    button.addEventListener('click', () => {
+        signingInProvider = button.dataset.signIn;
+        const connected = accountProfiles.get(signingInProvider)?.status === 'connected';
+        vscode.postMessage({ type: connected ? 'select' : 'login', provider: signingInProvider });
+    });
+}
+
+function updateWelcome(data, activeUpdate) {
+    if (activeUpdate && data.status !== 'loading') {
+        selectingAccount = false;
+        document.body.classList.toggle('authenticated', data.status === 'connected');
+        if (data.status === 'connected') {
+            chooseAfterLogout = false;
+            signingInProvider = undefined;
+            if (welcome.open) welcome.close();
+            return;
+        }
+        if (signingOut.has(data.provider)) chooseAfterLogout = true;
+        if (!welcome.open) {
+            for (const button of signInButtons) {
+                button.disabled = true;
+                if (button.dataset.signIn !== data.provider) {
+                    vscode.postMessage({ type: 'account-preview', provider: button.dataset.signIn });
+                }
+            }
+            if (settings.open) settings.close();
+            welcome.showModal();
+        }
+    }
+    if (!welcome.open) return;
+    const button = signInButtons.find(item => item.dataset.signIn === data.provider);
+    if (button) button.disabled = data.status === 'loading' || (!chooseAfterLogout && data.status === 'connected');
+    if (!activeUpdate && data.status === 'connected' && !selectingAccount &&
+        (!chooseAfterLogout || signingInProvider === data.provider)) {
+        selectingAccount = true;
+        vscode.postMessage({ type: 'select', provider: data.provider });
+    }
 }
 
 get('chat-login').addEventListener('click', () => {
@@ -576,6 +627,11 @@ function renderAccount() {
 }
 
 window.addEventListener('message', ({ data }) => {
+    if (data.type === 'logout-finished') {
+        signingOut.delete(data.provider);
+        updateAccountActions();
+        return;
+    }
     if (data.type !== 'account-profile' && data.type !== 'account-preview') return;
     const activeUpdate = data.type === 'account-profile';
     if (activeUpdate) {
@@ -588,6 +644,7 @@ window.addEventListener('message', ({ data }) => {
         if (activeUpdate) updateQuotaBadge([]);
     }
     accountProfiles.set(data.provider, data);
+    updateWelcome(data, activeUpdate);
     if (activeUpdate || data.provider === provider.value) renderAccount();
 });
 
@@ -790,6 +847,7 @@ let transcriptLoad;
 let turnConversation;
 let turnStream;
 let previousSubmission;
+let pendingMessage;
 let connectionTimer;
 let retryingConnection = false;
 let fileContext = [];
@@ -1305,6 +1363,7 @@ input.addEventListener('click', event => {
 });
 
 function updateControls() {
+    renderWorkPlan();
     if (conversation && followUps.has(conversation) && !busy && !submitting && connected) {
         const id = conversation;
         queueMicrotask(() => {
@@ -1327,6 +1386,8 @@ function updateControls() {
     get('editor-selection').disabled = submitting || readingImages || !connected;
     get('open-tab-context').disabled = get('editor-selection').disabled || fileContext.length >= 3;
     const nativeThread = !!currentEntry()?.storedThreadId;
+    get('edit-plan').disabled = locked || !currentEntry();
+    get('request-plan').disabled = locked;
     get('rename-chat').disabled = locked || readingImages || nativeThread;
     get('archive-chat').disabled = locked || readingImages || nativeThread;
     get('pin-chat').disabled = locked || readingImages || nativeThread;
@@ -1533,6 +1594,14 @@ async function attachImages(files) {
     }
 }
 
+get('edit-plan').addEventListener('click', editWorkPlan);
+get('request-plan').addEventListener('click', () => {
+    attachMenu.hidePopover();
+    const prefix = uiText(planRequest);
+    if (!input.value.startsWith(prefix)) input.value = prefix + '\n\n' + input.value;
+    input.dispatchEvent(new Event('input'));
+    input.focus();
+});
 get('attach-files').addEventListener('click', () => {
     attachMenu.hidePopover();
     get('files').click();
@@ -2031,6 +2100,15 @@ function isPrompt(record) {
     return record.role === 'user' && !record.interaction;
 }
 
+function appendFileChips(message, names) {
+    for (const name of names) {
+        const file = document.createElement('span');
+        file.className = 'file-chip';
+        file.textContent = name;
+        message.content.append(file);
+    }
+}
+
 function addRecord(record, index, reply) {
     const message = reply ?? addMessage(record.role === 'user' ? 'You' : (conversationProviderNames[record.provider] ?? activeName), record.text, record.images);
     const actions = document.createElement('div');
@@ -2047,12 +2125,7 @@ function addRecord(record, index, reply) {
         if (prompt >= 0) message.article.dataset.prompt = String(prompt);
         if (prompt >= 0) addAction(actions, uiText('Regenerar'), () => forkAt(prompt, true), uiText('Regenerar respuesta'), 'refresh');
     } else {
-        for (const name of record.fileNames ?? []) {
-            const file = document.createElement('span');
-            file.className = 'file-chip';
-            file.textContent = name;
-            message.content.append(file);
-        }
+        if (!reply) appendFileChips(message, record.fileNames ?? []);
         if (Number.isFinite(record.sentAt)) {
             const time = document.createElement('time');
             const date = new Date(record.sentAt);
@@ -2167,6 +2240,7 @@ function renderTranscript(latestState = null, scrollToEnd = true, completedRepli
             if (full) full.open = saved.full;
         }
     }
+    if (conversation === turnConversation && pendingMessage) transcript.append(pendingMessage.article);
     if (conversation === turnConversation && turnStream) {
         transcript.append(turnStream);
     }
@@ -2326,6 +2400,7 @@ function openConversation(id, removing = false, targetTurn) {
     }
     cancelDictation();
     conversation = id;
+    renderWorkPlan();
     lastResult.hidden = true;
     acknowledgeTurn(id, 'click');
     backgroundTurnResults.delete(id);
@@ -2647,7 +2722,12 @@ function relativeDate(timestamp) {
 }
 
 function openStart() { openConversation(undefined); }
-function newConversation() { openConversation(crypto.randomUUID()); }
+function newConversation() {
+    openConversation(crypto.randomUUID());
+    if (connected && activeProvider === 'copilot') {
+        vscode.postMessage({ type: 'prepare-session', permissionMode: selectedPermission() });
+    }
+}
 
 get('new').addEventListener('click', newConversation);
 get('first-conversation').addEventListener('click', newConversation);
@@ -3033,6 +3113,7 @@ function renderPermissions() {
             conversationPermissions.set(conversation, id);
             permissionsPanel.hidePopover();
             renderPermissions();
+            renderWorkPlan();
             permissions.focus();
         });
         permissionOptions.append(option);
@@ -3117,6 +3198,18 @@ function startSubmission(id, submission) {
     turnConversation = id;
     turnResults.delete(id);
     previousSubmission = submission;
+    delete previousSubmission.engineReceived;
+    // Keep unconfirmed content out of history and reuse the same bubble on retry.
+    if (!pendingMessage) {
+        pendingMessage = addMessage('You', submission.text, submission.attachments.map(item => item.url),
+            conversation === id ? transcript : document.createDocumentFragment());
+        pendingMessage.sentAt = Date.now();
+        appendFileChips(pendingMessage, submission.files.map(file => file.name));
+    }
+    if (conversation === id) {
+        get('welcome').hidden = true;
+        scrollTranscriptToEnd();
+    }
     get('retry-connection').disabled = false;
     flushRecovery();
     const entry = conversations.get(id);
@@ -3136,10 +3229,13 @@ function startSubmission(id, submission) {
     vscode.postMessage({
         type: 'send',
         conversation: entry?.runtimeId ?? id,
+        historyId: id,
         storedThreadId: entry?.storedThreadId,
         resumeId: capabilities.resume === false ? undefined : entry?.resumeId,
         text: submission.text,
-        context: submission.files.map(file => '[' + file.name + ']\n' + file.text).join('\n\n'),
+        planContext: !!submission.planContext,
+        context: [submission.planContext, ...submission.files.map(file => '[' + file.name + ']\n' + file.text)]
+            .filter(Boolean).join('\n\n'),
         prior: prior && 'Historial anterior de la conversación:\n' + prior,
         instructions: entry?.instructions,
         images: submission.attachments.map(({ url }) => url),
@@ -3157,6 +3253,7 @@ function submitComposer(action = 'send') {
     const id = conversation;
     const submission = {
         text: input.value, attachments, files: fileContext,
+        requestPlan: input.value.startsWith(uiText(planRequest)) || selectedPermission(id) === 'plan',
         model: model.value,
         effort: effort.value, permissionMode: selectedPermission(id),
     };
@@ -3366,6 +3463,23 @@ window.addEventListener('message', ({ data }) => {
                     const first = records.find(record => Number.isFinite(record.sentAt))?.sentAt;
                     const last = records.findLast(record => Number.isFinite(record.sentAt))?.sentAt;
                     const restored = { ...entry, records: records.map((record, index) => ({ ...record, id: record.id || id + ':' + index })) };
+                    if (restored.planCheckpoints) {
+                        restored.planCheckpoints = Array.isArray(restored.planCheckpoints)
+                            ? restored.planCheckpoints.slice(-5).map(workSteps).filter(steps => steps.length) : [];
+                    }
+                    if (!validWorkSnapshot(restored.enginePlan)) {
+                        delete restored.enginePlan;
+                        if (restored.workPlan?.engine) delete restored.workPlan;
+                    }
+                    if (!Array.isArray(restored.retiredPlans)) delete restored.retiredPlans;
+                    if (restored.workPlan) {
+                        const steps = workSteps(restored.workPlan.steps);
+                        if (!steps.length) delete restored.workPlan;
+                        else {
+                            restored.workPlan.steps = steps;
+                            if (restored.workPlan.state === 'running') restored.workPlan.state = 'paused';
+                        }
+                    }
                     restored.createdAt ??= first ?? 0;
                     updateConversation(restored, restored.updatedAt ?? last ?? 0);
                     conversations.set(id, restored);
@@ -3407,8 +3521,9 @@ window.addEventListener('message', ({ data }) => {
             sessionSaveFailed = false;
             renderHistorySaveStatus();
             break;
+        case 'plan-save-error':
         case 'history-save-error':
-            if (data.revision !== historyRevision) break;
+            if (data.type === 'history-save-error' && data.revision !== historyRevision) break;
             historySaving = false;
             historySaveFailed = true;
             renderHistorySaveStatus();
@@ -3488,7 +3603,7 @@ window.addEventListener('message', ({ data }) => {
             appendInteractionReply(data.text);
             break;
         case 'sent': {
-            if (!turnConversation || !previousSubmission) break;
+            if (!submitting || !turnConversation || !previousSubmission) break;
             turnModel = data.resolvedModel;
             clearTimeout(connectionTimer);
             get('connection-alert').hidden = true;
@@ -3511,10 +3626,17 @@ window.addEventListener('message', ({ data }) => {
             }
             const entry = conversations.get(id);
             if (data.resumeId) entry.resumeId = data.resumeId;
+            if (previousSubmission.runPlan || previousSubmission.requestPlan) checkpointPlan(entry);
+            if (previousSubmission.runPlan && entry.workPlan) entry.workPlan.state = 'running';
+            if (previousSubmission.requestPlan && entry.workPlan) {
+                previousSubmission.priorPlan = entry.workPlan;
+                delete entry.workPlan;
+            }
+            if (visible) renderWorkPlan();
             previousSubmission.index = entry.records.length;
             const userRecord = {
                 id: crypto.randomUUID(), role: 'user', text: data.text, images: data.images, context: previousSubmission.files,
-                fileNames: previousSubmission.files.map(file => file.name), sentAt: Date.now(),
+                fileNames: previousSubmission.files.map(file => file.name), sentAt: pendingMessage?.sentAt ?? Date.now(),
             };
             entry.records.push(userRecord);
             updateConversation(entry, userRecord.sentAt);
@@ -3522,10 +3644,11 @@ window.addEventListener('message', ({ data }) => {
             if (visible) {
                 const previousReview = transcript.querySelector('.turn-review:not(.historical-file-review)');
                 if (previousReview) previousReview.dispatchEvent(new Event('review-archive'));
-                addRecord(userRecord, previousSubmission.index);
+                addRecord(userRecord, previousSubmission.index, pendingMessage?.article.parentNode === transcript ? pendingMessage : undefined);
                 get('welcome').hidden = true;
             }
             turnUsage = undefined;
+            pendingMessage = undefined;
             activeTurnId = userRecord.id;
             pendingResults.delete(id);
             turnEvent('turn.started', { queued_remaining: followUps.get(id)?.items.length ?? 0 });
@@ -3660,6 +3783,23 @@ window.addEventListener('message', ({ data }) => {
             } else failed();
             break;
         }
+        case 'work-plan': {
+            const entry = conversations.get(turnConversation);
+            if (!busy || !entry) break;
+            if (data.version !== undefined || data.planId !== undefined) {
+                if (!receiveWorkSnapshot(entry, data)) break;
+                previousSubmission.engineReceived = true;
+            } else {
+                if (previousSubmission.engineReceived || (previousSubmission.runPlan && entry.workPlan?.engine) || planStopping()) break;
+                const steps = workSteps(data.steps);
+                if (!steps.length) break;
+                if (entry.workPlan?.state !== 'running') checkpointPlan(entry);
+                entry.workPlan = { steps, state: 'running' };
+            }
+            if (turnConversation === conversation) renderWorkPlan();
+            saveHistory();
+            break;
+        }
         case 'delta':
         case 'reply': {
             if (!turnStream) break;
@@ -3703,6 +3843,11 @@ window.addEventListener('message', ({ data }) => {
             }
             const follow = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
             const scrollTop = transcript.scrollTop;
+            if (pendingMessage) {
+                pendingMessage.article.remove();
+                pendingMessage = undefined;
+                if (conversation === turnConversation) get('welcome').hidden = !!transcript.childElementCount;
+            }
             const finished = turnConversation;
             recordLimit(data, finished);
             const visible = conversation === finished;
@@ -3763,6 +3908,7 @@ window.addEventListener('message', ({ data }) => {
                 else if (data.error) meta.push(data.error);
                 if (data.truncated) meta.push(uiText('L\u00edmite de generaci\u00f3n alcanzado'));
                 entry.records.push({ role: 'tool', label: 'Estado del turno', status: outcome + duration, durationMs: elapsed, completion, detail: meta.join('\n') });
+                finishWorkPlan(entry, warning, finished);
                 updateConversation(entry);
                 saveHistory();
             }
@@ -3799,6 +3945,7 @@ window.addEventListener('message', ({ data }) => {
                 transcriptPositions.delete(finished);
             }
             flushRecovery();
+            if (visible) renderWorkPlan();
             finishedConversation = finished;
             dispatchFollowUp(finished);
             renderHistory();

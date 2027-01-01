@@ -77,7 +77,7 @@ async function chat(provider) {
     const nonce = randomUUID();
     const initialLanguage = { codex: 'es', claude: 'en', copilot: 'zh-CN' }[provider];
     const html = render(uri('chat.css'), uri('chat.js'), uri('ai-core.svg'), nonce, web.cspSource, provider,
-        ['language.js', 'file-icons.js', 'session.js', 'context.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(uri), initialLanguage, 'auto');
+        ['language.js', 'file-icons.js', 'session.js', 'context.js', 'automatic-model.js', 'queue.js', 'markdown.js', 'review.js', 'work-plan.js', 'notices.js', 'search.js', 'commands.js'].map(uri), initialLanguage, 'auto');
     const script = `<script nonce="${nonce}">
     (async () => {
     try {
@@ -107,10 +107,12 @@ async function chat(provider) {
         check(languagePreference === 'auto', 'automatic language on startup');
         send({ type: 'interface-language', language: 'es', preference: 'es' });
         send({ type: 'account-profile', provider, name: provider, status: 'signedOut' });
+        check(get('sign-in-dialog').open && get('sign-in-dialog').querySelectorAll('[data-sign-in]').length === 3, 'provider chooser');
         check(input.disabled && !get('login-required').hidden, 'signed out composer');
         check(get('chat-login').querySelector('use').getAttribute('href') === '#icon-provider-' + provider &&
             get('chat-login').textContent.includes('Iniciar sesión con'), 'sign in from the composer');
         send({ type: 'account-profile', provider, name: provider, status: 'connected', plan: 'plus' });
+        check(!get('sign-in-dialog').open, 'dismiss provider chooser');
         check(!input.disabled && get('login-required').hidden, 'signed in composer');
         const settingsDialog = get('settings');
         function checkIconRows(container, selector, count) {
@@ -213,6 +215,10 @@ async function chat(provider) {
             send({ type: 'account-preview', provider: id, status: id === 'copilot' ? 'manual' : 'signedOut' });
             const login = get('login');
             check(!login.hidden && !login.disabled, 'existing client sign-in ' + id);
+            send({ type: 'account-preview', provider: id, status: 'connected' });
+            check(login.hidden && !get('logout').hidden && !get('logout').disabled, 'sign out ' + id);
+            send({ type: 'account-preview', provider: id, status: 'signedOut' });
+            check(!login.hidden && !login.disabled && get('logout').hidden, 'sign back in ' + id);
             send({ type: 'account-preview', provider: id, status: 'missing' });
             check(!login.hidden && !login.disabled &&
                 login.textContent.trim() === 'Iniciar sesión con ' + ({ codex: 'Codex', claude: 'Claude', copilot: 'GitHub Copilot' })[id] &&
@@ -377,7 +383,7 @@ async function chat(provider) {
         }
         const chatMenu = get('chat-actions');
         chatMenu.open = true;
-        checkIconRows(chatMenu, '.popup > button', 11);
+        checkIconRows(chatMenu, '.popup > button', 12);
         get('find-chat').click();
         get('chat-find-input').value = 'synthetic-no-match';
         get('chat-find-input').dispatchEvent(new Event('input'));
@@ -796,7 +802,18 @@ async function chat(provider) {
         turnConversation = undefined;
         typeCommand('Sample turn');
         get('send').click();
+        const immediate = transcript.lastElementChild;
+        check(immediate?.classList.contains('user-message') && immediate.textContent.includes('Sample turn') &&
+            !currentEntry().records.some(record => record.text === 'Sample turn'), 'message visible before confirmation');
         send({ type: 'sent', text: 'Sample turn', images: [] });
+        check(immediate.isConnected && [...transcript.querySelectorAll('.user-message')].filter(node =>
+            node.textContent.includes('Sample turn')).length === 1, 'confirmation reuses the visible message');
+        send({ type: 'work-plan', steps: [{ step: 'Inspect fixture', status: 'completed' }, { step: 'Check fixture', status: 'inProgress' }] });
+        const planPanel = get('work-plan');
+        check(planPanel.open && !planPanel.hidden && planPanel.querySelector('progress').position === 0.5 &&
+            planPanel.querySelector('li.inProgress').textContent === 'Check fixture', 'live work plan');
+        send({ type: 'work-plan', steps: [{ content: 'Inspect fixture', status: 'completed' }, { content: 'Check fixture', status: 'completed' }] });
+        planPanel.open = false;
         const runningMode = previousSubmission.permissionMode;
         const alternate = modes.findIndex(([mode]) => mode !== runningMode);
         permissions.click();
@@ -851,6 +868,7 @@ async function chat(provider) {
             'working summary spans the same width as the reply');
         get('setup').focus();
         send({ type: 'done', durationMs: 1200 });
+        check(currentEntry().workPlan.state === 'done' && !planPanel.open, 'completed plan preserves disclosure state');
         const completion = currentEntry().records.at(-1).completion;
         check(completion.status === 'ok' && completion.files_changed === 1 && completion.duration_ms === 1200 &&
             completion.tests_summary?.passed === 7 && transcript.querySelector('.turn-metrics') &&
@@ -1031,6 +1049,46 @@ async function chat(provider) {
         completedGroup.querySelector('summary').click();
         check(completedGroup.open && completedGroup.querySelector('.activity-batch[open]') &&
             !completedGroup.querySelector('.activity-batch:not([open])'), 'one click reveals completed steps');
+        send({ type: 'sent', text: previousSubmission.text, images: [] });
+        send({ type: 'done' });
+        get('edit-plan').click();
+        const planInput = planPanel.querySelector('textarea');
+        planInput.value = 'Inspect fixture\\nVerify changes';
+        planInput.dispatchEvent(new Event('input'));
+        planPanel.querySelector('.notice-primary').click();
+        check(currentEntry().workPlan.state === 'review' && !submitting, 'plan waits for approval');
+        for (const mode of ['pause-plan', 'cancel-plan']) {
+            planPanel.querySelector('.notice-primary').click();
+            check(previousSubmission?.runPlan && previousSubmission.text.includes('Verify changes'), 'approved step submission');
+            send({ type: 'sent', text: previousSubmission.text, images: [] });
+            planPanel.querySelectorAll('button')[mode === 'pause-plan' ? 0 : 1].click();
+            check(stopMode === mode, 'plan interruption requested');
+            send({ type: 'done', interrupted: true });
+            check(currentEntry().workPlan.state === (mode === 'pause-plan' ? 'paused' : 'cancelled') &&
+                !submitting && input.value === draft.text, 'plan interruption preserves draft');
+        }
+        check(currentEntry().planCheckpoints.length > 0, 'plan checkpoints');
+        typeCommand('Synthetic workflow');
+        get('send').click();
+        send({ type: 'sent', text: 'Synthetic workflow', images: [] });
+        const snapshot = { type: 'work-plan', version: 1, mode: 'standard', requiresApproval: false,
+            planId: 'sample-plan', state: 'ready', revision: 3,
+            steps: [{ id: 'check', title: 'Validate', step: 'Validate', dependsOn: [],
+                acceptance: 'Fixture parses', status: 'completed', evidence: 'Parsed' }] };
+        send(snapshot);
+        send({ ...snapshot, revision: 2 });
+        send({ type: 'work-plan', steps: [{ step: 'Native fallback', status: 'pending' }] });
+        check(currentEntry().enginePlan.revision === 3 && planPanel.textContent.includes('Fixture parses') &&
+            planPanel.textContent.includes('Parsed'), 'engine metadata survives stale and native updates');
+        send({ type: 'done' });
+        check(currentEntry().workPlan.state === 'paused', 'wait for engine verification');
+        planPanel.querySelector('.notice-primary').click();
+        check(previousSubmission.planContext.includes('sample-plan'), 'resume includes snapshot');
+        send({ type: 'sent', text: previousSubmission.text, images: [] });
+        send({ ...snapshot, revision: 4, state: 'completed', verification: 'Fixture verified' });
+        send({ type: 'done' });
+        check(currentEntry().workPlan.state === 'done' && planPanel.textContent.includes('Fixture verified'),
+            'engine verification closes plan');
         const probe = fileIcon('sample.js');
         document.body.append(probe);
         const deadline = performance.now() + 4000;

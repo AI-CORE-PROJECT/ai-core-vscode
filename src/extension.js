@@ -1,4 +1,6 @@
 const { uiText, setLanguage, resolveLanguage } = require('../media/language');
+const runAccountCommand = require('node:util').promisify(require('node:child_process').execFile);
+const { setTimeout: delay } = require('node:timers/promises');
 const vscode = require('vscode');
 const { existsSync } = require('node:fs');
 const { mkdir, open, realpath, stat } = require('node:fs/promises');
@@ -15,6 +17,7 @@ const { linkPreview, remoteImagePreview } = require('./link-preview');
 const { registerFileIcons } = require('./file-icons');
 const { loadToolCatalog } = require('./tool-catalog');
 const { createCoreUpdater } = require('./core-update');
+const { createPlanChannel, persistPlan } = require('./plan-channel');
 const { catalog } = require('./capabilities');
 const { ClaudeChat, CopilotChat, claudeModes, copilotApprovalFlags } = require('./provider-chat');
 const { Checkpoints, identity } = require('./checkpoints');
@@ -279,7 +282,8 @@ function activate(context) {
         try {
             await updateWorkspaceIndex(indexDirectory, indexedWorkspace, entries);
             indexError = false;
-        } catch {
+        } catch (error) {
+            console.warn('Workspace history index update failed', error.code ?? error.name, error.syscall);
             indexError = true;
         }
     }
@@ -381,7 +385,7 @@ function activate(context) {
     let selected = incoming?.provider ?? context.globalState.get('activeProvider', 'codex');
     if (!Object.hasOwn(providers, selected)) selected = 'codex';
     const accountTerminals = new Map();
-    const preparing = new Set();
+    const preparingAccounts = new Set();
     const pendingFiles = new Map();
     let deliverFile;
     context.subscriptions.push(
@@ -443,6 +447,16 @@ function activate(context) {
                 let completionTimer;
                 let storedCodexThreads = new Map();
                 const chats = new Map();
+                const planChannels = new Map();
+                let requestedChatId;
+                function onDirectPlan(plan, owner) {
+                    if (disposed || owner !== activeTurn || !vscode.workspace.isTrusted) return;
+                    publish(plan);
+                    // Commit independently of Webview rendering, using the same ordered history writer.
+                    if (!owner.chatId || !isHistoryEnabled()) return;
+                    historyWrites = historyWrites.then(() => persistPlan(context.workspaceState, owner.chatId, plan))
+                        .catch(() => publish({ type: 'plan-save-error', error: uiText('No se pudo guardar el historial local.') }));
+                }
                 const preferenceKey = id => 'modelPreference.' + id;
                 const publish = event => {
                     if (typeof event.error === 'string') event = { ...event, error: uiText(event.error) };
@@ -490,6 +504,7 @@ function activate(context) {
                 function finishTurn(id, event) {
                     if (!activeTurn) return event;
                     const durationMs = event.durationMs ?? Date.now() - activeTurn.startedAt;
+                    planChannels.get(id)?.stop();
                     activeTurn = undefined;
                     return { ...event, durationMs };
                 }
@@ -531,10 +546,12 @@ function activate(context) {
                             return;
                         }
                         if (event.type === 'sent') activeTurn = {
+                            chatId: requestedChatId,
                             startedAt: Date.now(), approvals: 0, observed: new Map(), confirmed: new Map(), tools: new Map(),
                             directory: requestedTurnDirectory ?? cwd,
                             trackedFiles: requestedTrackedFiles ?? new Set(),
                         };
+                        if (event.type === 'sent') planChannels.get(id)?.start(activeTurn);
                         if (event.type === 'done') interactions.cancel();
                         if (event.type === 'done' && activeTurn) {
                             if (completionTimer !== undefined) return;
@@ -594,11 +611,14 @@ function activate(context) {
                             if (--turn.approvals === 0 && activeTurn === turn) publish({ type: 'turn-waiting', waiting: false });
                         }
                     };
+                    planChannels.get(id)?.dispose();
+                    const channel = createPlanChannel(onDirectPlan);
+                    planChannels.set(id, channel);
                     if (id === 'codex') chat = new CodexChat(executable, cwd, notify, trackApproval(interactions.codex, method =>
-                        method === 'item/tool/requestUserInput' ? 'input' : method.endsWith('/requestApproval') ? 'approval' : null));
-                    else if (id === 'claude') chat = new ClaudeChat(executable, notify, trackApproval(interactions.claude, request => request.tool_name === 'AskUserQuestion' ? 'input' : 'approval'), cwd);
+                        method === 'item/tool/requestUserInput' ? 'input' : method.endsWith('/requestApproval') ? 'approval' : null), channel.env);
+                    else if (id === 'claude') chat = new ClaudeChat(executable, notify, trackApproval(interactions.claude, request => request.tool_name === 'AskUserQuestion' ? 'input' : 'approval'), cwd, channel.env);
                     else chat = new CopilotChat(executable, cwd, notify, trackApproval(interactions.copilot), copilotApproval,
-                        trackApproval(interactions.copilotQuestion, () => 'input'));
+                        trackApproval(interactions.copilotQuestion, () => 'input'), channel.env);
                     chats.set(id, chat);
                     return chat;
                 }
@@ -985,9 +1005,10 @@ function activate(context) {
                         }
                         const text = typeof message.text === 'string' ? message.text.trim() : '';
                         const images = message.images ?? [];
-                        const attachedContext = readBounded(message.context, 128000);
+                        const attachedContext = readBounded(message.context, message.planContext ? 263000 : 128000);
                         const prior = readBounded(message.prior, 96000);
                         const instructions = [readBounded(message.instructions, 4000),
+                            'When the enabled workflow uses work_plan.py, run it directly for each revision and leave its single JSON output line intact. The reducer publishes directly to the inherited local channel. Command output is a fallback. Do not copy it into chat.',
                             'For work updates, lead the final answer with actual results, verified checks and pending work. End with a next step when useful. Respect the requested output format.']
                             .filter(Boolean).join('\n');
                         if (typeof message.conversation !== 'string' || message.conversation.length > 64 ||
@@ -1005,8 +1026,19 @@ function activate(context) {
                             return;
                         }
                         try {
+                            requestedChatId = !message.storedThreadId && typeof message.historyId === 'string' &&
+                                message.historyId.length <= 64 ? message.historyId : undefined;
                             requestedTurnDirectory = (selected === 'codex' && storedCodexThreads.get(message.storedThreadId)) ||
                                 workspaceDirectory();
+                            const adapter = currentChat(selected, permissionMode);
+                            // Start transport and model discovery while capturing the pre-edit state.
+                            if (selected === 'copilot' && !message.resumeId && !adapter.sessions.has(message.conversation)) {
+                                void adapter.prepareSession().catch(() => {});
+                            } else if (selected !== 'copilot' && !adapter.models && (message.model || message.effort || images.length)) {
+                                void adapter.listModels().catch(() => {});
+                            } else if (selected !== 'claude') {
+                                void adapter.initialize().catch(() => {});
+                            }
                             const preparation = preparing = {};
                             const directories = new Set([requestedTurnDirectory, ...(vscode.workspace.workspaceFolders ?? [])
                                 .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath)]);
@@ -1027,6 +1059,7 @@ function activate(context) {
                                         ? message.resumeId : undefined,
                             );
                         } catch {
+                            preparing = undefined;
                             baseline = undefined;
                             clearTimeout(completionTimer);
                             completionTimer = undefined;
@@ -1128,6 +1161,10 @@ function activate(context) {
                             publish({ type: 'file-link-unavailable', target: message.target });
                             void notifyProject(uiText('No se pudo abrir el archivo enlazado.'));
                         }
+                    } else if (message?.type === 'prepare-session' && selected === 'copilot' && ready() &&
+                        vscode.workspace.isTrusted && !accountTerminals.has(selected) && !preparing && !activeTurn && !chat?.active &&
+                        copilotApprovalFlags.has(message.permissionMode)) {
+                        await currentChat(selected, message.permissionMode).prepareSession().catch(() => {});
                     } else if (message?.type === 'models' && ready()) {
                         const id = selected;
                         const adapter = currentChat(id);
@@ -1371,21 +1408,55 @@ function activate(context) {
                         }
                     } else if (message?.type === 'keybindings') {
                         await vscode.commands.executeCommand('workbench.action.openGlobalKeybindings');
-                    } else if (['login', 'logout', 'account'].includes(message?.type)) {
+                    } else if (message?.type === 'logout') {
+                        const id = message.provider;
+                        const done = () => publish({ type: 'logout-finished', provider: id });
+                        if (!Object.hasOwn(providers, id) || preparingAccounts.has(id) ||
+                            (id === selected && (activeTurn || chat?.active || preparing)) ||
+                            !['connected', 'manual'].includes(profiles.get(id)?.status)) return done();
+                        preparingAccounts.add(id);
+                        let terminal;
+                        try {
+                            chats.get(id)?.dispose();
+                            chats.delete(id);
+                            const executable = executableFor(id);
+                            if (id === 'copilot') {
+                                terminal = vscode.window.createTerminal({
+                                    name: 'Copilot', shellPath: executable, shellArgs: [], cwd: homedir(),
+                                    hideFromUser: true, isTransient: true,
+                                });
+                                terminal.sendText('/logout');
+                                for (let attempt = 0; attempt < 10 && !disposed; attempt++) {
+                                    await delay(1000);
+                                    if ((await providers[id].read(executable)).status === 'signedOut') break;
+                                }
+                            } else {
+                                await runAccountCommand(executable, providers[id].logout,
+                                    { cwd: homedir(), windowsHide: true, timeout: 30000 });
+                            }
+                            await refresh(id);
+                            if (!disposed && profiles.get(id)?.status !== 'signedOut') throw new Error();
+                        } catch {
+                            void vscode.window.showErrorMessage(uiText('No se pudo confirmar el cierre de sesión. Actualiza la cuenta e inténtalo de nuevo.'));
+                        } finally {
+                            terminal?.dispose();
+                            preparingAccounts.delete(id);
+                            done();
+                        }
+                    } else if (['login', 'account'].includes(message?.type)) {
                         const id = message.provider;
                         if (!Object.hasOwn(providers, id) || (id === selected && (activeTurn || chat?.active))) return;
                         const provider = providers[id];
                         const args = provider[message.type];
                         const status = profiles.get(id)?.status;
-                        if (!args || !status || preparing.has(id) || (message.type === 'login' && status === 'connected') ||
-                            (message.type === 'logout' && !['connected', 'manual'].includes(status))) return;
+                        if (!args || !status || (id === selected && preparing) || preparingAccounts.has(id) || (message.type === 'login' && status === 'connected')) return;
                         if (status === 'missing') {
                             if (message.type !== 'login' || !vscode.workspace.isTrusted) return;
                             if (vscode.workspace.getConfiguration('aiCore').inspect(id + 'Executable')?.globalValue) {
                                 void vscode.window.showErrorMessage(uiText('Corrige o elimina la ruta personalizada del ejecutable.'));
                                 return;
                             }
-                            preparing.add(id);
+                            preparingAccounts.add(id);
                             try {
                                 await vscode.window.withProgress({
                                     location: vscode.ProgressLocation.Notification,
@@ -1395,12 +1466,12 @@ function activate(context) {
                                 void vscode.window.showErrorMessage(uiText('No se pudo preparar el proveedor. Comprueba npm, la conexión y la compatibilidad del sistema.'));
                                 return;
                             } finally {
-                                preparing.delete(id);
+                                preparingAccounts.delete(id);
                             }
                             if (disposed || (id === selected && (activeTurn || chat?.active))) return;
                         }
                         const session = accountTerminals.get(id);
-                        if (session) {
+                        if (session && session.action === message.type) {
                             session.terminal.show();
                             return;
                         }
@@ -1414,27 +1485,26 @@ function activate(context) {
                                 ? [...args, '--web-flow'] : args,
                             cwd: homedir(),
                         });
-                        const accountSession = { terminal, refresh: () => refresh(id) };
+                        const accountSession = { terminal, action: message.type, refresh: () => refresh(id) };
                         accountTerminals.set(id, accountSession);
                         terminal.show(browserLogin);
                         if (browserLogin) {
                             const deadline = Date.now() + 300000;
                             const pending = () => !disposed && accountTerminals.get(id) === accountSession;
-                            const checkLogin = async () => {
+                            const checkAccount = async () => {
                                 if (!pending()) return;
                                 const result = await provider.read(executableFor(id)).catch(() => undefined);
                                 if (!pending()) return;
                                 if (result?.status === 'connected') {
                                     accountTerminals.delete(id);
                                     await refresh(id);
-                                } else if (Date.now() < deadline) setTimeout(checkLogin, 4000);
+                                } else if (Date.now() < deadline) setTimeout(checkAccount, 4000);
+                                else accountTerminals.delete(id);
                             };
-                            setTimeout(checkLogin, 3000);
+                            setTimeout(checkAccount, 1500);
                         }
                         if (id === 'copilot' && message.type !== 'login') {
-                            void notifyProject(message.type === 'logout'
-                                ? uiText('Usa /logout en Copilot CLI para cerrar sesi\u00f3n.')
-                                : uiText('Usa /user en Copilot CLI para consultar o cambiar la cuenta.'));
+                            void notifyProject(uiText('Usa /user en Copilot CLI para consultar o cambiar la cuenta.'));
                         }
                     }
                 });
@@ -1445,7 +1515,7 @@ function activate(context) {
                     else cancelDictation();
                 });
                 view.webview.html = render(css, script, logo, nonce, view.webview.cspSource, selected,
-                    [view.webview.asWebviewUri(mathScript), ...['language.js', 'file-icons.js', 'session.js', 'context.js', 'automatic-model.js', 'queue.js', 'markdown.js', 'review.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name)))], locale.language, locale.preference, isHistoryEnabled(), context.globalState.get('microphoneKey', 'F9'), dictation.preferences(context.globalState.get('dictation')));
+                    [view.webview.asWebviewUri(mathScript), ...['language.js', 'file-icons.js', 'session.js', 'context.js', 'automatic-model.js', 'queue.js', 'markdown.js', 'review.js', 'work-plan.js', 'notices.js', 'search.js', 'commands.js'].map(name => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name)))], locale.language, locale.preference, isHistoryEnabled(), context.globalState.get('microphoneKey', 'F9'), dictation.preferences(context.globalState.get('dictation')));
                 view.onDidDispose(() => {
                     cancelDictation();
                     visibility.dispose();
@@ -1461,6 +1531,7 @@ function activate(context) {
                     for (const event of fileEvents) event.dispose();
                     fileIcons.dispose();
                     fileWatcher.dispose();
+                    for (const channel of planChannels.values()) channel.dispose();
                     for (const chat of chats.values()) chat.dispose();
                     messages.dispose();
                 });
@@ -1506,6 +1577,14 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <span role="status">Cargando conversaciones…</span>
         <button type="button" id="startup-continue" hidden>Continuar en segundo plano</button>
     </div>
+    <dialog id="sign-in-dialog" aria-labelledby="welcome-title">
+        <img src="${logo}" width="72" height="72" alt="AI-CORE">
+        <h1 id="welcome-title">Iniciar sesión</h1>
+        <p>Elige un proveedor para iniciar sesión. Puedes mantener varias sesiones abiertas y continuar tus conversaciones al cambiar de proveedor.</p>
+        ${['claude', 'codex', 'copilot'].map(id => `<button type="button" data-sign-in="${id}" disabled>
+            ${icon('provider-' + id)}<span>${id === 'claude' ? 'Claude' : providers[id].name}</span>
+        </button>`).join('')}
+    </dialog>
     <div id="chat-layout" hidden>
     <svg class="icon-library" aria-hidden="true">
         <symbol id="icon-compose" viewBox="0 0 24 24"><path d="M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="m10 14 1-4L19 2l3 3-8 8z"/></symbol>
@@ -1900,6 +1979,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <details id="chat-actions">
                     <summary class="quiet" aria-label="Acciones de la conversaci&#243;n" data-tooltip="Acciones de la conversación">${icon("ellipsis")}</summary>
                     <div class="popup chat-actions">
+                        <button class="quiet" id="edit-plan" type="button">${icon("plan")}<span>Plan de trabajo</span></button>
                         <button class="quiet" id="find-chat" type="button">${icon("lucide-search")}<span>Buscar en este chat</span></button>
                         <button class="quiet" id="switch-chat-provider" type="button">${icon("lucide-arrow-right-left")}<span>Cambiar de proveedor</span></button>
                         <button class="quiet" id="handoff-chat" type="button">${icon("lucide-bot")}<span>Continuar con otro agente</span></button>
@@ -1923,6 +2003,10 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                 <button id="chat-find-next" class="quiet" type="button" aria-label="Resultado siguiente" data-tooltip="Siguiente (Enter)">${icon("chevron")}</button>
                 <button id="chat-find-close" class="quiet" type="button" aria-label="Cerrar búsqueda" data-tooltip="Cerrar (Esc)">${icon("close")}</button>
             </div>
+            <details id="work-plan" hidden>
+                <summary><span role="status"></span><progress></progress></summary>
+                <div class="plan-body"></div>
+            </details>
             <div id="transcript" aria-label="Conversación"></div>
             <div class="scroll-end-anchor">
                 <button id="last-result" type="button" class="quiet" hidden>Ver último resumen</button>
@@ -1981,6 +2065,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
                             <button id="attach-files" class="quiet popup-row" type="button" data-tooltip="Seleccionar archivos para adjuntarlos al mensaje">${icon("plus")}<span>Adjuntar archivos</span></button>
                             <button id="open-tab-context" class="quiet popup-row" type="button" data-tooltip="Adjuntar el contenido de un archivo abierto en VS Code">${icon("file-link")}<span>Adjuntar archivo abierto</span></button>
                             <button id="editor-selection" class="quiet popup-row" type="button" data-tooltip="Adjuntar el texto seleccionado en el editor">${icon("edit")}<span>Adjuntar selecci&#243;n</span></button>
+                            <button id="request-plan" class="quiet popup-row" type="button">${icon("plan")}<span>Solicitar plan</span></button>
                         </div>
                         <input id="files" type="file" multiple hidden>
                         <div id="composer-permissions"></div>

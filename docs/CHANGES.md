@@ -2,6 +2,14 @@
 
 ## 0.6.10
 
+- Receive versioned work plans directly from the local engine, fall back to provider command results and restore their evidence and dependencies with chat history.
+
+- Track provider plans in the chat and review, pause, resume or restore saved checklists.
+
+- Show outgoing messages and attachments immediately, then save them to history on confirmation.
+- Restore account actions for all three providers and overlap connection setup with file checks on the first message.
+- Show a provider chooser until a signed-in account is detected.
+
 - Show provider-specific sign-in buttons in chat and account settings, download missing clients privately with npm and detect browser sign-in automatically.
 
 - Match Help search to the VS Code theme and clarify preference groups with headings, icons and spacing between agents.

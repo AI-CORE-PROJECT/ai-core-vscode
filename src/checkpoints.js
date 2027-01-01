@@ -72,16 +72,19 @@ class Checkpoints {
             '**/{.git,node_modules,.venv,dist,build,out,coverage}/**', 1500);
         const dirty = new Set(vscode.workspace.textDocuments.filter(doc => doc.isDirty).map(doc => identity(doc.uri.fsPath)));
         let size = 0;
-        for (let i = 0; i < files.length && size < budget; i += 16) {
-            await Promise.all(files.slice(i, i + 16).map(async uri => {
-                const path = uri.fsPath;
-                if (dirty.has(identity(path)) || /(?:^|[\\/])(?:\.env[^\\/]*|[^\\/]+\.(?:pem|key|vsix))$/i.test(path)) return;
+        // Keep reads bounded without waiting for the slowest file in each batch.
+        let next = 0;
+        async function worker() {
+            while (next < files.length && size < budget) {
+                const path = files[next++].fsPath;
+                if (dirty.has(identity(path)) || /(?:^|[\\/])(?:\.env[^\\/]*|[^\\/]+\.(?:pem|key|vsix))$/i.test(path)) continue;
                 const text = await readText(path, root).catch(() => undefined);
-                if (text === undefined || size + text.length * 2 > budget) return;
+                if (text === undefined || size + text.length * 2 > budget) continue;
                 size += text.length * 2;
                 before.set(identity(path), text);
-            }));
+            }
         }
+        await Promise.all(Array.from({ length: Math.min(16, files.length) }, worker));
         return { before, root, cwd, touched: new Set() };
     }
     async capture(state, file) {

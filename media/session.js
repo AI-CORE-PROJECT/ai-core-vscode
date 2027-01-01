@@ -42,7 +42,7 @@ function restoreSession(state) {
             delete item.awaitingStop;
             // Restore an unfinished inline edit in place; never send it implicitly.
         }
-        queue.paused = queue.paused === true;
+        queue.paused = queue.paused === true || ['review', 'paused'].includes(conversations.get(id)?.workPlan?.state);
         followUps.set(id, queue);
     }
     const running = state.running;

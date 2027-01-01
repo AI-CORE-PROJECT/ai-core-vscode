@@ -49,6 +49,6 @@ Verify that the installed version matches the manifest. Then remove older AI-COR
 | Symptom | Check |
 | --- | --- |
 | CLI is unavailable | Set the provider executable path in user settings. For Codex, the extension can also discover the binary bundled with the Codex extension. |
-| The account is disconnected | Use **Ajustes → Cuenta** to launch the provider login, then refresh. Copilot verifies authentication when opening an ACP session. |
+| The account is disconnected | With no confirmed sessions, select a provider on the sign-in screen. For additional accounts, use **Ajustes → Cuenta** to launch the provider login, then refresh. Copilot verifies authentication when opening an ACP session. |
 | Copilot rejects an image | Use a CLI build and session that advertises ACP image support or send the message without the image. |
 | A source change is absent after launch | Check whether the window is the Development Host or is using an installed VSIX. Rebuild and reinstall to update the installed copy. |

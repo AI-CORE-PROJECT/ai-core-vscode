@@ -68,7 +68,9 @@ In the AI-CORE sidebar, open **Ajustes** from the gear or the provider name in t
 
 When the active provider is signed out, the message field is disabled and the chat prompts you to sign in.
 
-You can sign in or sign out of the selected account before saving the provider selection. Choose Codex, Claude Code, or GitHub Copilot and click the sign-in button with its logo. Missing clients are downloaded into extension storage using npm in a trusted workspace. The extension checks for a connected account for up to five minutes. The provider CLI starts authentication. If the browser does not open automatically, follow the instructions in the VS Code terminal. Closing the terminal refreshes that provider's account. For Copilot, **Cerrar sesión** opens the CLI so you can run `/logout`.
+Messages and attachments appear as soon as you send them. The chat saves them to history after confirmation.
+
+You can sign in or sign out of the selected account before saving the provider selection. Choose Codex, Claude Code, or GitHub Copilot and click the sign-in button with its logo. Missing clients are downloaded into extension storage using npm in a trusted workspace. The extension checks for sign-in for up to five minutes and refreshes the account when the terminal closes. The provider CLI starts authentication. If the browser does not open automatically, follow the instructions in the VS Code terminal. **Cerrar sesión** runs in the background and stays disabled until the account check finishes. Signing out of the active provider returns you to the provider chooser, even when another account is connected.
 
 | Provider           | Account and runtime                                                                                     | Model and permission controls                                                               |
 | ------------------ | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -89,6 +91,20 @@ The **Cuenta** tab has browser shortcuts for the selected provider's account set
 | GitHub Copilot | GitHub **Billing and licensing** | GitHub billing budgets for additional metered AI usage. [GitHub budget guide](https://docs.github.com/en/billing/how-tos/set-up-budgets)                                              |
 
 When Codex or Claude Code reports API authentication, the credit shortcut opens its separate API billing portal. Managed plans may require a billing administrator.
+
+## Work plans
+
+Choose **Solicitar plan** from the attachment menu, describe the task and send the draft. This asks the provider to return a numbered plan and wait. It does not change tool permissions. To create or edit a checklist in an existing chat, choose **Plan de trabajo** from the conversation menu. Enter one step per line. Review the steps before selecting **Aprobar y ejecutar**. If Claude is in Plan mode, select an execution mode first.
+
+When the workflow runs `work_plan.py`, the installed reducer sends each revision directly to the extension over a local Windows named pipe or Unix socket. The provider process must inherit `AI_CORE_PLAN_CHANNEL` and allow local IPC. No setup or console is required. Expand a step to inspect its prerequisites, acceptance criterion and evidence. A blocked step shows the reason. Only the engine's verified completion closes an engine plan. Resume sends the saved snapshot in the new turn. Approving a plan does not grant tool permissions.
+
+The latest revision is saved with each local chat history update. If direct delivery is unavailable, the extension checks successful reducer command results, then falls back to native or requested checklists. With history disabled, new plan updates stay in memory. It does not scan unrelated terminal output or monitor files in the workspace.
+
+The collapsible panel tracks steps reported by Codex, Claude TodoWrite or Copilot ACP. A provider can publish a plan during execution without waiting for approval. When live updates are unavailable, requested lists and matching final checklists can supply the steps. Verify outstanding steps manually. A successful turn alone does not complete the list.
+
+**Pausar** requests interruption and keeps the checklist. **Reanudar** sends a new turn with the saved steps using the current model and permissions. **Cancelar** ends tracking for this plan. Check any external processes after interruption. Pending queue items stay paused until resumed. **Recuperar plan anterior** restores one of up to five earlier checklists for review. It does not undo file changes. Use the existing file review controls for that.
+
+Plans persist with saved workspace chats when local history is enabled. Reopening an interrupted plan never runs it automatically. Provider-only threads must be saved locally for persistence.
 
 ## Compose and follow a response
 

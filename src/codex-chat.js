@@ -24,9 +24,9 @@ const permissionModes = {
 };
 
 class CodexChat {
-    constructor(executable, cwd, publish, prompt) {
+    constructor(executable, cwd, publish, prompt, env) {
         this.cwd = cwd;
-        this.publish = publish;
+        this.publish = require('../media/work-plan').planTransport(publish);
         this.prompt = prompt;
         this.fileChanges = new Map();
         this.interactions = new Map();
@@ -34,7 +34,7 @@ class CodexChat {
         this.sequence = 0;
         this.threads = new Map();
         this.child = spawn(executable, ['app-server', '--listen', 'stdio://'], {
-            cwd,
+            cwd, env,
             windowsHide: true,
             stdio: ['pipe', 'pipe', 'ignore'],
         });
@@ -85,12 +85,14 @@ class CodexChat {
             const { params } = message;
             if (message.method === 'error' && !params.willRetry) {
                 this.turnLimit = providerLimit(params.error);
+            } else if (message.method === 'turn/plan/updated') {
+                this.publish({ type: 'work-plan', steps: params.plan });
             } else if (message.method === 'item/agentMessage/delta') {
                 this.publish({ type: 'delta', item: params.itemId, text: params.delta });
             } else if (message.method === 'item/commandExecution/outputDelta' && typeof params.delta === 'string') {
                 this.publish({
                     type: 'activity', item: params.itemId, kind: 'command', append: true,
-                    detail: params.delta.slice(0, 24000), outputTruncated: params.delta.length > 24000 || undefined,
+                    planOutput: params.delta, detail: params.delta.slice(0, 24000), outputTruncated: params.delta.length > 24000 || undefined,
                 });
             } else if (message.method === 'item/reasoning/summaryTextDelta') {
                 this.publish({
@@ -196,6 +198,7 @@ class CodexChat {
         }
         this.publish({
             type: 'activity', item: item.id, label, kind, heading, changes,
+            planOutput: kind === 'command' ? detail : undefined,
             detail: detail?.slice(0, 24000), durationMs: item.durationMs, exitCode: item.exitCode,
             outputTruncated: kind === 'command' && typeof detail === 'string' ? detail.length > 24000 : undefined,
             status: !completed ? (item.status || 'inProgress') :
@@ -239,7 +242,9 @@ class CodexChat {
     async listModels() {
         try {
             await this.initialize();
-            const { data } = await this.request('model/list', {});
+            this.modelRequest ??= this.request('model/list', {})
+                .finally(() => { this.modelRequest = undefined; });
+            const { data } = await this.modelRequest;
             this.models = data;
             return data.map(({ model, displayName, isDefault, defaultReasoningEffort, supportedReasoningEfforts, inputModalities }) => ({
                 model, displayName, isDefault, defaultReasoningEffort, supportedReasoningEfforts, inputModalities,

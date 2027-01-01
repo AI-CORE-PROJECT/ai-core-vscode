@@ -64,17 +64,20 @@ function readMessages(child, receive) {
 }
 
 class ClaudeChat {
-    constructor(executable, publish, requestPermission, cwd) {
+    constructor(executable, publish, requestPermission, cwd, env) {
+        this.env = env;
         this.cwd = cwd;
         this.executable = executable;
         this.requestPermission = requestPermission;
-        this.publish = publish;
+        this.publish = require('../media/work-plan').planTransport(publish);
         this.sessions = new Map();
         this.quotaWindows = new Map();
     }
 
     async listModels() {
-        this.models = await discoverClaudeModels(this.executable, this.cwd);
+        this.modelRequest ??= discoverClaudeModels(this.executable, this.cwd)
+            .finally(() => { this.modelRequest = undefined; });
+        this.models = await this.modelRequest;
         return this.models;
     }
 
@@ -133,7 +136,7 @@ class ClaudeChat {
         if (message) content.unshift({ type: 'text', text: message });
 
         const child = spawn(this.executable, args, {
-            cwd: session?.cwd ?? cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+            cwd: session?.cwd ?? cwd, env: this.env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
         });
         this.child = child;
         let result;
@@ -174,6 +177,9 @@ class ClaudeChat {
                 const response = blocks.filter(block => block.type === 'text').map(block => block.text).join('\n\n');
                 if (response) this.publish({ type: 'reply', item, text: response });
                 for (const block of blocks.filter(block => block.type === 'tool_use')) {
+                    if (!message.parent_tool_use_id && block.name === 'TodoWrite') {
+                        this.publish({ type: 'work-plan', steps: block.input?.todos });
+                    }
                     const kind = { Bash: 'command', Edit: 'file', MultiEdit: 'file', Write: 'file', WebSearch: 'search', WebFetch: 'search' }[block.name];
                     const heading = block.input?.command || block.input?.file_path || block.input?.query || block.input?.url;
                     this.publish({ type: 'activity', item: block.id, kind, label: block.name, heading, status: 'inProgress',
@@ -186,7 +192,7 @@ class ClaudeChat {
                     const detail = typeof block.content === 'string' ? block.content : Array.isArray(block.content)
                         ? block.content.filter(item => item.type === 'text').map(item => item.text).join('\n') : '';
                     this.publish({ type: 'activity', item: block.tool_use_id,
-                        status: block.is_error ? 'failed' : 'completed', detail: detail.slice(0, 24000),
+                        status: block.is_error ? 'failed' : 'completed', planOutput: detail, detail: detail.slice(0, 24000),
                         outputTruncated: detail.length > 24000 });
                 }
             } else if (message.type === 'result') {
@@ -254,14 +260,14 @@ const copilotApprovalFlags = new Map([
 ]);
 
 class CopilotChat {
-    constructor(executable, cwd, publish, requestPermission, approvalMode = 'default', askUser) {
+    constructor(executable, cwd, publish, requestPermission, approvalMode = 'default', askUser, env) {
         if (askUser) {
             this.questionBridge = require('./question-tool').createQuestionBridge((channel, input, signal) => {
                 if (!channel || this.turn?.session?.questionChannel !== channel || this.turn.stopped) return;
                 return askUser(input, signal);
             });
         }
-        this.publish = publish;
+        this.publish = require('../media/work-plan').planTransport(publish);
         this.requestPermission = requestPermission;
         this.sessions = new Map();
         this.pending = new Map();
@@ -269,7 +275,7 @@ class CopilotChat {
         this.cwd = cwd;
         this.approvalMode = approvalMode;
         this.child = spawn(executable, ['--acp', '--stdio', ...(copilotApprovalFlags.get(approvalMode) ?? [])], {
-            cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+            cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
         });
         this.output = readMessages(this.child, message => this.receive(message));
         this.child.on('error', () => this.dispose());
@@ -323,7 +329,9 @@ class CopilotChat {
         } else if (this.turn?.sessionId && message.method === 'session/update' &&
                    message.params?.sessionId === this.turn.sessionId) {
             const update = message.params.update;
-            if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
+            if (update.sessionUpdate === 'plan') {
+                this.publish({ type: 'work-plan', steps: update.entries });
+            } else if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
                 this.publish({ type: 'delta', item: this.turn.item, text: update.content.text });
             } else if (['tool_call', 'tool_call_update'].includes(update.sessionUpdate)) {
                 if (update.sessionUpdate === 'tool_call') this.turn.item = 'copilot-' + ++this.turn.sequence;
@@ -340,6 +348,7 @@ class CopilotChat {
                     .map(item => item.content.text).filter(value => typeof value === 'string').join('\n');
                 this.publish({ type: 'activity', item: update.toolCallId, kind, heading,
                     label: update.title, status: update.status, changes: changes?.length ? changes : undefined,
+                    planOutput: text || (typeof update.rawOutput === 'string' ? update.rawOutput : update.rawOutput?.stdout),
                     detail: text ? text.slice(0, 24000) : undefined,
                     outputTruncated: text ? text.length > 24000 : undefined });
             } else if (update.sessionUpdate === 'config_option_update') {
@@ -391,8 +400,13 @@ class CopilotChat {
     }
 
     async listModels() {
+        if (!this.models && !this.active) await this.prepareSession();
+        return this.models ?? [];
+    }
+
+    async prepareSession() {
         await this.initialize();
-        if (this.models || this.active) return this.models ?? [];
+        if (this.closed || this.active) return;
         // Reuse the empty session for the first new chat. Never alias a resumed conversation.
         const pending = this.freshSession ??= this.openSession(this.cwd);
         try {

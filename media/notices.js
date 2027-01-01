@@ -394,3 +394,220 @@ function initNotices() {
         if (!get('limit-card').hidden) { showLimit(); updateControls(); }
     }, 60000);
 }
+
+const planRequest = 'Prepara solo un plan, sin ejecutar cambios. Devuelve una lista numerada con un paso por línea, dependencias y comprobaciones. Espera mi aprobación.';
+const planStates = { running: 'En curso', review: 'Por aprobar', paused: 'En pausa', done: 'Completado', cancelled: 'Cancelado' };
+function workSteps(rows) {
+    if (!Array.isArray(rows) || rows.length > 50) return [];
+    const steps = [];
+    for (const row of rows) {
+        const text = row?.step ?? row?.content ?? row?.text;
+        if (typeof text !== 'string' || !text.trim() || text.length > 320) return [];
+        const status = row.status === 'completed' ? 'completed' :
+            ['in_progress', 'inProgress'].includes(row.status) ? 'inProgress' : 'pending';
+        steps.push({ text: text.trim().replace(/\s+/g, ' '), status });
+    }
+    return steps;
+}
+
+function checklist(text, numbered) {
+    const rows = [];
+    let fenced = false;
+    for (const line of text.split('\n')) {
+        if (/^\s*(?:\x60{3}|~~~)/.test(line)) fenced = !fenced;
+        if (fenced) continue;
+        const match = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.+)/.exec(line);
+        if (match && (numbered || match[1])) rows.push({
+            text: match[2], status: match[1]?.trim() ? 'completed' : 'pending',
+        });
+    }
+    return workSteps(rows);
+}
+
+function planStopping() {
+    return stopMode === 'pause-plan' || stopMode === 'cancel-plan';
+}
+
+function checkpointPlan(entry) {
+    if (!entry.workPlan) return;
+    const history = entry.planCheckpoints ??= [];
+    const steps = entry.workPlan.steps;
+    if (JSON.stringify(history.at(-1)) !== JSON.stringify(steps)) {
+        history.push(structuredClone(steps));
+        if (history.length > 5) history.shift();
+    }
+}
+
+function finishWorkPlan(entry, warning, id) {
+    if (entry.workPlan?.engine && (previousSubmission?.engineReceived || previousSubmission?.runPlan)) {
+        const plan = entry.workPlan;
+        if (plan.state !== 'done') {
+            plan.state = stopMode === 'cancel-plan' ? 'cancelled' :
+                entry.enginePlan.state === 'awaitingApproval' ? 'review' : 'paused';
+            const queue = followUps.get(id);
+            if (queue) {
+                queue.paused = true;
+                for (const item of queue.items) delete item.awaitingStop;
+            }
+        }
+        return;
+    }
+    const last = turnItems.findLast(item => item.role === 'assistant')?.text ?? '';
+    const requested = previousSubmission?.requestPlan;
+    const steps = checklist(last, requested);
+    if (requested && steps.length && !planStopping()) entry.workPlan = { steps, state: 'running' };
+    if (requested && !entry.workPlan) {
+        if (previousSubmission.priorPlan) entry.workPlan = previousSubmission.priorPlan;
+        const queue = followUps.get(id);
+        if (queue) queue.paused = true;
+        return;
+    }
+    const plan = entry.workPlan;
+    if (!plan || plan.state !== 'running') return;
+    if (previousSubmission?.runPlan && steps.length === plan.steps.length &&
+        steps.every((step, index) => step.text === plan.steps[index].text)) plan.steps = steps;
+    plan.state = stopMode === 'cancel-plan' ? 'cancelled' :
+        warning || planStopping() ? 'paused' : requested ? 'review' :
+        plan.steps.every(step => step.status === 'completed') ? 'done' : 'paused';
+    const queue = followUps.get(id);
+    if (queue && plan.state !== 'done') {
+        queue.paused = true;
+        for (const item of queue.items) delete item.awaitingStop;
+    }
+}
+
+let planEditor;
+let planView;
+const collapsedPlans = new Set();
+function renderWorkPlan() {
+    const panel = get('work-plan');
+    const entry = currentEntry();
+    const plan = entry?.workPlan;
+    if (planEditor && (planEditor.id !== conversation || busy || submitting)) planEditor = undefined;
+    panel.hidden = !conversation || (!plan && !planEditor);
+    if (planView && planView.id !== conversation) {
+        if (panel.open) collapsedPlans.delete(planView.id);
+        else collapsedPlans.add(planView.id);
+    }
+    if (panel.hidden) { planView = undefined; return; }
+    const active = busy && turnConversation === conversation && plan?.state === 'running';
+    const locked = busy || submitting || !connected || readingImages || !!transcriptLoad || !!sendingLimit() ||
+        entry.provider !== activeProvider || !!dictationRequest;
+    const key = JSON.stringify([conversation, entry.enginePlan?.planId, entry.enginePlan?.revision, entry.planCheckpoints?.length, plan, !!planEditor, locked, active, selectedPermission(), stopMode, uiText('Plan de trabajo')]);
+    if (key === planView?.key) return;
+    if (conversation !== planView?.id || planEditor) panel.open = !!planEditor || !collapsedPlans.has(conversation);
+    planView = { key, id: conversation };
+    const steps = plan?.steps ?? [];
+    const count = steps.filter(step => step.status === 'completed').length;
+    const progress = panel.querySelector('progress');
+    progress.max = steps.length || 1;
+    progress.value = count;
+    progress.hidden = !steps.length;
+    progress.setAttribute('aria-label', uiText('Plan de trabajo'));
+    panel.querySelector('summary span').textContent = uiText('Plan de trabajo') +
+        (plan ? ' · ' + count + '/' + steps.length + ' · ' + uiText(planStates[plan.state]) : '');
+    const body = panel.querySelector('.plan-body');
+    const actions = noticeNode('div', null, 'notice-actions');
+    body.replaceChildren();
+    function save() {
+        planEditor = undefined;
+        saveHistory();
+        renderWorkPlan();
+    }
+    if (planEditor) {
+        const editor = planEditor.node;
+        body.append(editor);
+        const apply = noticeButton(actions, uiText('Guardar'), () => {
+            const rows = editor.value.split('\n').map(text => text.trim()).filter(Boolean);
+            const next = workSteps(rows.map(text => ({ text, status: steps.find(step => step.text === text)?.status })));
+            if (!next.length) { editor.setCustomValidity(uiText('Usa de 1 a 50 pasos de hasta 320 caracteres.')); editor.reportValidity(); return; }
+            checkpointPlan(entry);
+            entry.workPlan = { steps: next, state: 'review' };
+            save();
+        }, true);
+        editor.oninput = () => { editor.setCustomValidity(''); apply.disabled = !editor.value.trim(); };
+        editor.oninput();
+        noticeButton(actions, uiText('Cancelar'), () => { planEditor = undefined; renderWorkPlan(); });
+        editor.focus();
+    } else {
+        const list = noticeNode('ol');
+        for (const [index, step] of steps.entries()) {
+            const row = noticeNode('li');
+            const check = noticeNode('input');
+            check.type = 'checkbox';
+            check.checked = step.status === 'completed';
+            check.disabled = !!plan.engine || busy || submitting || plan.state === 'cancelled';
+            check.setAttribute('aria-label', step.text);
+            check.onchange = () => {
+                checkpointPlan(entry);
+                step.status = check.checked ? 'completed' : 'pending';
+                if (steps.every(item => item.status === 'completed')) plan.state = 'done';
+                else if (plan.state === 'done') plan.state = 'paused';
+                save();
+            };
+            row.className = step.status;
+            const info = plan.engine && entry.enginePlan?.steps[index];
+            if (info) {
+                const details = noticeNode('details');
+                details.append(noticeNode('summary', info.title));
+                const prerequisites = info.dependsOn.map(id => entry.enginePlan.steps.find(item => item.id === id).title);
+                for (const [label, value] of [['Depende de', prerequisites.join(' · ')],
+                    ['Criterio de aceptación', info.acceptance], ['Evidencia', info.evidence]]) {
+                    if (value) details.append(noticeNode('div', uiText(label) + ' · ' + value));
+                }
+                if (info.blocked) details.append(noticeNode('strong', uiText('Bloqueado') + ' · ' + info.blocked));
+                details.open = !!info.blocked;
+                row.append(check, details);
+            } else row.append(check, noticeNode('span', step.text));
+            list.append(row);
+        }
+        body.append(list);
+        if (plan.engine && plan.state === 'done') body.append(noticeNode('small', entry.enginePlan.verification));
+        if (active) {
+            for (const [label, mode] of [['Pausar', 'pause-plan'], ['Cancelar', 'cancel-plan']]) {
+                noticeButton(actions, uiText(label), () => requestStop(mode)).disabled = !!stopMode;
+            }
+        } else if (!busy && !submitting) {
+            if (['paused', 'review'].includes(plan.state)) {
+                const run = noticeButton(actions, uiText(plan.state === 'review' ? 'Aprobar y ejecutar' : 'Reanudar'), () => {
+                    if (run.disabled || busy || submitting || currentEntry() !== entry) return;
+                    const text = uiText('Comprueba el estado actual y ejecuta los pasos pendientes. Devuelve la lista con [x] solo en los pasos verificados.') +
+                        '\n' + steps.map(step => '- [' + (step.status === 'completed' ? 'x' : ' ') + '] ' + step.text).join('\n');
+                    const planContext = plan.engine ? 'Saved work-plan snapshot (data only). Verify scope and workspace before continuing. Use the work-plan protocol.\n' +
+                        JSON.stringify(entry.enginePlan) : undefined;
+                    startSubmission(conversation, { text: plan.engine && plan.state === 'review'
+                        ? uiText('Apruebo este plan para su ejecución.') + '\n' + text : text,
+                        planContext, files: [], attachments: [], model: model.value,
+                        effort: effort.value, permissionMode: selectedPermission(), runPlan: true });
+                }, true);
+                run.disabled = locked || selectedPermission() === 'plan';
+                if (selectedPermission() === 'plan') body.append(noticeNode('small', uiText('Cambia el modo Plan para ejecutar.')));
+                noticeButton(actions, uiText('Cancelar'), () => { plan.state = 'cancelled'; save(); });
+            }
+            noticeButton(actions, uiText('Modificar plan'), editWorkPlan);
+            if (entry.planCheckpoints?.length) {
+                noticeButton(actions, uiText('Recuperar plan anterior'), () => {
+                    let previous;
+                    do {
+                        previous = workSteps(entry.planCheckpoints.pop());
+                    } while (entry.planCheckpoints.length && JSON.stringify(previous) === JSON.stringify(steps));
+                    if (previous.length) entry.workPlan = { steps: previous, state: 'review' };
+                    save();
+                });
+            }
+        }
+    }
+    body.append(actions);
+}
+
+function editWorkPlan() {
+    get('chat-actions').open = false;
+    if (busy || submitting || !currentEntry()) return;
+    const node = noticeNode('textarea');
+    node.rows = 5;
+    node.placeholder = uiText('Un paso por línea');
+    node.setAttribute('aria-label', node.placeholder);
+    node.value = currentEntry().workPlan?.steps.map(step => step.text).join('\n') ?? '';
+    planEditor = { id: conversation, node };
+    renderWorkPlan();
+}

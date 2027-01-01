@@ -93,6 +93,8 @@ test('Claude streams, answers permission prompts and resumes its own session', a
             assert.equal(args.includes('--resume'), sends > 1);
             assert.equal(message.message.content[0].type, 'text');
             child.send({ type: 'system', subtype: 'init', session_id: 'synthetic-claude' });
+            child.send({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'TodoWrite',
+                id: 'todo-example', input: { todos: [{ content: 'Inspect fixture', status: 'pending' }] } }] } });
             child.send({ type: 'stream_event', event: { type: 'message_start' } });
             child.send({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'Example reply' } } });
             child.send({
@@ -109,6 +111,7 @@ test('Claude streams, answers permission prompts and resumes its own session', a
     for (const text of ['First message', 'Second message']) {
         await chat.send(text, [], 'first', 'sonnet', '', process.cwd(), 'default');
     }
+    assert.equal(events.find(event => event.type === 'work-plan').steps[0].content, 'Inspect fixture');
     assert.equal(sends, 2);
     assert.equal(events.filter(event => event.type === 'delta').length, 2);
     assert.equal(events.find(event => event.type === 'usage').output, 3);
@@ -137,6 +140,8 @@ test('Copilot negotiates ACP, forwards images, updates the model and cancels', a
                 assert.equal(message.params.prompt[0].type, 'image');
                 assert.equal(message.params.prompt[0].mimeType, 'image/png');
                 child.promptId = message.id;
+                child.send({ method: 'session/update', params: { sessionId: 'synthetic-copilot',
+                    update: { sessionUpdate: 'plan', entries: [{ content: 'Check fixture', status: 'in_progress' }] } } });
                 child.send({
                     method: 'session/update',
                     params: { sessionId: 'synthetic-copilot', update: {
@@ -156,6 +161,7 @@ test('Copilot negotiates ACP, forwards images, updates the model and cancels', a
         if (event.type === 'delta') queueMicrotask(() => chat.interrupt());
     }, async () => undefined);
     await chat.send('', ['data:image/png;base64,AAAA'], 'first', 'test-model', '', process.cwd());
+    assert.equal(events.find(event => event.type === 'work-plan').steps[0].status, 'in_progress');
     assert.equal(events.find(event => event.type === 'delta').text, 'Partial example');
     assert.equal(events.at(-1).interrupted, true);
     chat.dispose();
@@ -326,7 +332,12 @@ test('Copilot discovers once, reuses the blank session and checks effort after s
     assert.deepEqual(methods, ['initialize', 'session/new', 'session/set_config_option', 'session/set_config_option', 'session/prompt']);
     await chat.send('example', [], 'thread', 'large', 'unknown', process.cwd());
     assert.match(events.at(-1).error, /esfuerzo/);
+    await Promise.all([chat.prepareSession(), chat.prepareSession()]);
+    assert.equal(methods.filter(m => m === 'session/new').length, 2);
     assert.equal(methods.filter(m => m === 'session/prompt').length, 1);
+    await chat.send('next', [], 'next-thread', undefined, undefined, process.cwd());
+    assert.equal(methods.filter(m => m === 'session/new').length, 2);
+    assert.equal(methods.filter(m => m === 'session/prompt').length, 2);
     chat.dispose();
 });
 
@@ -439,4 +450,86 @@ test('Copilot retries unsupported tool setup without resending the user message'
         await chat.send('example', [], 'thread', '', '', process.cwd());
         assert.deepEqual(methods, ['initialize', 'session/new', 'session/new', 'session/prompt']);
     } finally { chat.dispose(); }
+});
+
+test('Codex forwards plan updates only for the active thread', () => {
+    const { CodexChat } = require('../src/codex-chat');
+    const events = [];
+    const chat = Object.assign(Object.create(CodexChat.prototype), {
+        publish: event => events.push(event), pending: new Map(), active: true, threadId: 'fixture',
+    });
+    const plan = [{ step: 'Verify fixture', status: 'completed' }];
+    for (const threadId of ['other', 'fixture']) {
+        chat.receive(JSON.stringify({ method: 'turn/plan/updated', params: { threadId, plan } }));
+    }
+    assert.deepEqual(events, [{ type: 'work-plan', steps: plan }]);
+});
+
+test('requested plans wait for approval and only verified steps count after resuming', () => {
+    const source = readFileSync(join(__dirname, '../media/notices.js'), 'utf8');
+    const queue = { items: [{ awaitingStop: true }] };
+    const view = { turnItems: [{ role: 'assistant', text: '1. Read fixture\n2. Verify fixture' }],
+        previousSubmission: { requestPlan: true }, followUps: new Map([['fixture', queue]]), stopMode: undefined };
+    vm.runInNewContext(source, view);
+    const entry = {};
+    view.finishWorkPlan(entry, false, 'fixture');
+    assert.equal(entry.workPlan.state, 'review');
+    assert.equal(queue.paused, true);
+    assert.equal(queue.items[0].awaitingStop, undefined);
+    view.previousSubmission = { runPlan: true };
+    view.turnItems[0].text = '- [x] Read fixture\n- [ ] Verify fixture';
+    entry.workPlan.state = 'running';
+    view.finishWorkPlan(entry, false, 'fixture');
+    assert.equal(entry.workPlan.state, 'paused');
+    assert.equal(entry.workPlan.steps[0].status, 'completed');
+    assert.equal(entry.workPlan.steps[1].status, 'pending');
+    assert.equal(view.workSteps(Array(51).fill({ text: 'X' })).length, 0);
+    assert.equal(view.checklist('~~~\n1. Example\n~~~', true).length, 0);
+    const { packHistory, unpackHistory } = require('../src/chat-history');
+    const restored = unpackHistory(packHistory([['fixture', { ...entry, records: [] }]]));
+    assert.equal(restored[0][1].workPlan.state, 'paused');
+});
+
+test('plan transport joins command chunks and ignores unrelated output, failed calls and other turns', () => {
+    const { planTransport } = require('../media/work-plan');
+    const events = [];
+    const publish = planTransport(event => events.push(event));
+    const command = { type: 'activity', kind: 'command', item: 'test', heading: 'python "C:\\fixture\\work_plan.py"' };
+    const plan = { type: 'work-plan', version: 1, revision: 1, mode: 'standard', requiresApproval: false,
+        state: 'ready', planId: 'flow', steps: [{ id: 'check', step: 'Inspect', title: 'Inspect',
+            dependsOn: [], acceptance: 'Fixture loads', status: 'pending' }] };
+    const raw = JSON.stringify(plan);
+    publish({ ...command, heading: 'echo example', detail: raw, status: 'completed' });
+    publish({ ...command, status: 'failed', detail: raw });
+    publish(command);
+    publish({ type: 'done' });
+    publish({ type: 'activity', item: 'test', status: 'completed', detail: raw });
+    publish(command);
+    publish({ type: 'activity', item: 'test', append: true, detail: raw.slice(0, 40) });
+    publish({ type: 'activity', item: 'test', append: true, detail: raw.slice(40) });
+    publish({ type: 'activity', item: 'test', status: 'completed' });
+    publish({ ...command, status: 'completed', planOutput: 'malformed work-plan\n' + JSON.stringify({ ...plan, revision: 2 }) });
+    assert.deepEqual(events.filter(e => e.type === 'work-plan').map(e => e.revision), [1, 2]);
+    assert.ok(events.every(e => !('planOutput' in e)));
+});
+
+test('engine snapshots retain dependencies and blockers across history and reject invalid replacements', () => {
+    const { receiveWorkSnapshot } = require('../media/work-plan');
+    const { packHistory, unpackHistory } = require('../src/chat-history');
+    const plan = { type: 'work-plan', version: 1, revision: 4, mode: 'standard', requiresApproval: false,
+        state: 'ready', planId: 'flow', steps: [
+            { id: 'read', step: 'Read', title: 'Read', dependsOn: [], acceptance: 'Parsed', status: 'completed', evidence: 'Parsed' },
+            { id: 'check', step: '[Blocked] Verify', title: 'Verify', dependsOn: ['read'], acceptance: 'Matches',
+                status: 'pending', blocked: 'Fixture missing' },
+        ] };
+    const entry = { records: [] };
+    assert.ok(receiveWorkSnapshot(entry, plan));
+    const restored = unpackHistory(JSON.parse(JSON.stringify(packHistory([['thread', entry]]))))[0][1];
+    assert.deepEqual(restored.enginePlan, plan);
+    for (const change of [{ revision: 4 }, { revision: 3 }, { version: 2 }, { state: 'completed' },
+        { steps: [plan.steps[1]] }, { steps: [{ ...plan.steps[0], evidence: undefined }] }]) {
+        assert.equal(receiveWorkSnapshot(restored, { ...plan, revision: 5, ...change }), false);
+    }
+    assert.ok(receiveWorkSnapshot(restored, { ...plan, planId: 'other', revision: 1 }));
+    assert.equal(receiveWorkSnapshot(restored, { ...plan, revision: 6 }), false);
 });

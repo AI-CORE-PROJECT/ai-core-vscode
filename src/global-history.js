@@ -1,5 +1,6 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { mkdir, readFile, readdir, rename, rm, rmdir, writeFile } = require('node:fs/promises');
+const { setTimeout: delay } = require('node:timers/promises');
 const { join } = require('node:path');
 
 function workspaceHistoryKey(uri) {
@@ -26,7 +27,15 @@ async function writeHistoryFile(path, value) {
     const temporary = path + '.' + randomUUID() + '.tmp';
     try {
         await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
-        await rename(temporary, path);
+        for (let attempt = 0; ; attempt++) {
+            try {
+                await rename(temporary, path);
+                break;
+            } catch (error) {
+                if (attempt >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+                await delay(50 * 2 ** attempt);
+            }
+        }
     } finally {
         await rm(temporary, { force: true });
     }
