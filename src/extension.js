@@ -942,8 +942,10 @@ function activate(context) {
                     } else if (message?.type === 'select' && Object.hasOwn(providers, message.provider)) {
                         if (preparing || activeTurn || chat?.active) return;
                         selected = message.provider;
-                        await context.globalState.update('activeProvider', selected);
-                        await refresh();
+                        await Promise.all([
+                            context.globalState.update('activeProvider', selected),
+                            refresh(selected),
+                        ]);
                     } else if (message?.type === 'approval-settings') {
                         publish({ type: 'approval-settings', defaults: approvalDefaults(context.globalState.get('approvalDefaults')) });
                     } else if (message?.type === 'save-approval-settings') {
@@ -1262,9 +1264,11 @@ function activate(context) {
                             const changePath = change => resolve(directory, change.resolvedPath ?? change.path);
                             const paths = records.flatMap(record => (record.changes ?? [])
                                 .filter(change => typeof change?.path === 'string').map(changePath));
-                            const ignoredLists = await Promise.all([...directories].map(cwd => gitIgnoredFiles(cwd, paths).catch(() => [])));
+                            const [ignoredLists, restored] = await Promise.all([
+                                Promise.all([...directories].map(cwd => gitIgnoredFiles(cwd, paths).catch(() => []))),
+                                checkpoints.restoredFiles(vscode),
+                            ]);
                             const ignored = new Set(ignoredLists.flat().map(path => changeKey(directory, path)));
-                            const restored = await checkpoints.restoredFiles(vscode);
                             for (const record of records) {
                                 if (!Array.isArray(record.changes)) continue;
                                 record.changes = record.changes.filter(change => typeof change?.path === 'string' &&

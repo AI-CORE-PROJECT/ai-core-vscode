@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Load independent tool directories and history checks concurrently. Start provider checks during preference saves and skip unchanged Markdown blocks during streaming.
+
 ## 0.6.10
 
 - Move the context ring from the composer to the conversation header.

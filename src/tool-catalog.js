@@ -62,15 +62,16 @@ async function scan(directory, kind, personal, results) {
 }
 
 async function loadToolCatalog(root) {
-    const results = [];
-    for (const layer of ['engine/core', 'engine/library', '']) {
-        for (const kind of ['agent', 'skill']) {
+    // Six independent scans. Merge in layer order for equal commands.
+    const scans = ['engine/core', 'engine/library', ''].flatMap(layer =>
+        ['agent', 'skill'].map(async kind => {
             const directory = join(root, layer, kind + 's');
             const info = await lstat(directory).catch(() => undefined);
-            if (info?.isDirectory()) await scan(directory, kind, !layer, results);
-        }
-    }
-    return results.sort((a, b) => a.command.localeCompare(b.command));
+            const tools = [];
+            if (info?.isDirectory()) await scan(directory, kind, !layer, tools);
+            return tools;
+        }));
+    return (await Promise.all(scans)).flat().sort((a, b) => a.command.localeCompare(b.command));
 }
 
 module.exports = { loadToolCatalog };

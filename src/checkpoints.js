@@ -67,9 +67,11 @@ class Checkpoints {
         const before = new Map();
         const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(cwd));
         if (folder?.uri.scheme !== 'file') return;
-        const root = await realpath(folder.uri.fsPath);
-        const files = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, '**/*'),
-            '**/{.git,node_modules,.venv,dist,build,out,coverage}/**', 1500);
+        const [root, files] = await Promise.all([
+            realpath(folder.uri.fsPath),
+            vscode.workspace.findFiles(new vscode.RelativePattern(folder, '**/*'),
+                '**/{.git,node_modules,.venv,dist,build,out,coverage}/**', 1500),
+        ]);
         const dirty = new Set(vscode.workspace.textDocuments.filter(doc => doc.isDirty).map(doc => identity(doc.uri.fsPath)));
         let size = 0;
         // Keep reads bounded without waiting for the slowest file in each batch.

@@ -301,10 +301,13 @@ function updateStreamingChildren(body, next) {
             continue;
         } else if (node.nodeType === 3 && replacement.nodeType === 3) {
             if (node.data !== replacement.data) node.data = replacement.data;
+        } else if (node.isEqualNode(replacement) && !node.dataset?.fileReference &&
+            !node.querySelector?.('[data-file-reference]')) {
+            continue;
         } else if (streamingContainers.has(node.localName) &&
             node.cloneNode(false).isEqualNode(replacement.cloneNode(false))) {
             updateStreamingChildren(node, replacement);
-        } else if (!node.isEqualNode(replacement)) {
+        } else {
             node.replaceWith(replacement);
         }
     }
