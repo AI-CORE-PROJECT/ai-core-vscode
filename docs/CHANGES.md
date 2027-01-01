@@ -4,7 +4,7 @@
 
 - Display Lucide icons in conversation titles and previews, plan steps, replies and table statuses.
 
-- Use the same Lucide chevron for [work plans](features/chat.md#work-plans) and activity summaries.
+- Match work plan header, row and button spacing to the changed files panel. Use the same Lucide chevron for [work plans](features/chat.md#work-plans) and activity summaries.
 
 - Scroll wide chat tables horizontally and tall tables vertically. Keep headers opaque while scrolling and wrap long cell contents.
 - Keep plan headers opaque and suppress duplicate [plan checklists](features/chat.md#work-plans).

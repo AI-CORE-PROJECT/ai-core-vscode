@@ -2390,7 +2390,7 @@ body.vscode-dark .history-date-fields input { color-scheme: dark; }
 }
 .work-plan {
     --plan-background: #1e1d1c;
-    margin: 10px 0;
+    margin: 6px 0;
     background: var(--plan-background);
     color: #e3e3e3;
     border: 1px solid rgba(255,255,255,.08);
@@ -2403,19 +2403,20 @@ body.vscode-dark .history-date-fields input { color-scheme: dark; }
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 5px;
-    padding: 10px 12px;
+    gap: 2px 4px;
+    padding: 3px 6px 3px 10px;
     cursor: pointer;
     font-weight: 600;
 }
 .work-plan:not([open]) > summary > .ui-icon { transform: rotate(-90deg); }
-.work-plan [role=status] { border-radius: 12px; padding: 2px 7px; background: #ffffff0d; }
+.work-plan [role=status] { border-radius: 12px; padding: 1px 6px; background: #ffffff0d; }
 .work-plan .done { background: #132d20; color: #82d6ad; }
+.work-plan > summary button, .work-plan .notice-actions button { padding: 2px 5px; min-height: 24px; }
 .work-plan > summary button { margin-left: auto; color: var(--plan-muted); font-weight: normal; }
 .work-plan > summary button:hover { color: #eee; background: #ffffff0a; }
-.work-plan .plan-body { padding: 10px 14px; border-top: 1px solid #ffffff14; }
+.work-plan .plan-body { padding: 3px 10px; border-top: 1px solid #ffffff14; }
 .work-plan ol { margin: 0; padding: 0; }
-.work-plan li { display: flex; gap: 8px; padding: 6px 0; align-items: flex-start; }
+.work-plan li { display: flex; gap: 5px; padding: 2px 0; min-height: 27px; align-items: flex-start; }
 .work-plan li details { min-width: 0; }
 .work-plan li summary { cursor: pointer; list-style: none; }
 .work-plan li summary:hover { color: white; }
@@ -2433,12 +2434,12 @@ body.vscode-dark .history-date-fields input { color-scheme: dark; }
     display: block;
     font-size: 11px;
     color: var(--plan-muted);
-    margin-top: 4px;
+    margin-top: 1px;
     font-weight: normal;
 }
-.work-plan footer { margin-top: 10px; padding-top: 9px; border-top: 1px solid #ffffff14; }
+.work-plan footer { margin-top: 3px; padding-top: 4px; border-top: 1px solid #ffffff14; }
 .work-plan textarea { resize: vertical; width: 100%; font: inherit; background: var(--surface-muted); color: inherit; }
-.work-plan .notice-actions:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.work-plan .notice-actions:not(:empty) { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 
 .vscode-light .work-plan {
     --plan-background: var(--surface-card);
