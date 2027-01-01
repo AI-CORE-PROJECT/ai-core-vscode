@@ -59,7 +59,12 @@ test('toolbar shows the closest current limit or the percentage of usable extra 
     const remaining = vm.runInNewContext(source.slice(start, end) + '\nquotaBadgeRemaining');
     const exhausted = { ...long, usedPercent: 100 };
     const extra = { kind: 'extra', available: true, usedPercent: 17 };
-    assert.equal(remaining(summarize([short, long], true, now), true, now), 52);
+    assert.equal(remaining(summarize([short, long], true, now), true, now), 65);
+    const fresh = { ...short, usedPercent: 0 };
+    const weekly = { ...long, usedPercent: 15 };
+    assert.equal(remaining(summarize([weekly, fresh], true, now), true, now), 100);
+    assert.equal(remaining(summarize([weekly], true, now), true, now), 85);
+    assert.equal(remaining(summarize([weekly, { ...short, usedPercent: 100 }], true, now), true, now), 0);
     assert.equal(remaining(summarize([short, exhausted], undefined, now), undefined, now), 0);
     assert.equal(remaining(summarize([short, exhausted, extra], undefined, now), undefined, now), 83);
     assert.equal(remaining(summarize([short], undefined, now + 301000), undefined, now + 301000), null);

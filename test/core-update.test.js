@@ -33,7 +33,7 @@ test('AI-CORE checks its configured branch and only updates a clean fast-forward
     git(remote, 'commit', '-m', 'Update fixture');
 
     await writeFile(config, 'git_fetch = false\n[projects.fixture]\ngit_fetch = true\n');
-    assert.equal(await updater.check(), false);
+    assert.equal(await updater.check(), true);
     assert.equal(git(local, 'rev-parse', '@{upstream}'), git(local, 'rev-parse', 'HEAD'));
 
     await writeFile(config, 'git_fetch = true # allow remote checks\n');
@@ -52,11 +52,12 @@ test('AI-CORE checks its configured branch and only updates a clean fast-forward
 
     git(root, 'clone', remote, 'clean');
     const clean = join(root, 'clean');
-    await writeFile(join(clean, 'config.toml'), 'git_fetch = true\n');
+    await writeFile(join(clean, 'config.toml'), 'git_fetch = false\n');
     git(remote, 'commit', '--allow-empty', '-m', 'Second update');
     const cleanUpdater = createCoreUpdater(clean);
     assert.equal(await cleanUpdater.check(), true);
-    assert.equal(await cleanUpdater.update(), 'updated');
+    assert.equal(git(clean, 'rev-parse', '@{upstream}'), git(clean, 'rev-parse', 'HEAD'));
+    assert.equal(await cleanUpdater.update({ fromButton: true }), 'updated');
     assert.equal(git(clean, 'rev-parse', 'HEAD'), git(remote, 'rev-parse', 'HEAD'));
     assert.equal(await cleanUpdater.check(), false);
 });

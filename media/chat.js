@@ -149,7 +149,7 @@ function quotaBadgeRemaining({ rows, route, remaining }, recurringAllowed, now) 
         .filter(row => row && (!Number.isFinite(row.resetsAt) || row.resetsAt * 1000 > now))
         .map(quotaRemaining).filter(Number.isFinite);
     if (!active.length) return null;
-    return recurringAllowed === false ? 0 : Math.min(...active);
+    return recurringAllowed === false || active.includes(0) ? 0 : active[0];
 }
 
 function quotaReset(row, now, short = false) {
@@ -3347,7 +3347,7 @@ window.addEventListener('message', ({ data }) => {
             break;
         case 'core-update':
             updateCore.setAttribute('aria-busy', String(Boolean(data.busy)));
-            updateCore.dataset.tooltip = uiText(data.busy ? 'Actualizando AI-CORE…' : 'Actualizar AI-CORE');
+            updateCore.dataset.tooltip = uiText(data.busy ? 'Actualizando…' : 'Actualizar extensión');
             if (data.available !== undefined) {
                 if (!data.available && document.activeElement === updateCore) setup.focus();
                 updateCore.hidden = !data.available;

@@ -32,14 +32,18 @@ hiding the panel cancels listening.
 
 ## Update AI-CORE
 
-The download button between **Ayuda** and **Ajustes** appears when the branch
-tracked by the Git checkout at `~/.ai-core` has incoming commits. The extension
-checks when opening the chat and every 15 minutes while it is visible. The
-check requires a top-level `git_fetch = true` in `~/.ai-core/config.toml`.
+Opening chat and keeping it visible triggers checks at startup and every 15 minutes.
+**Actualizar extensión** appears if either component has changes. It checks the
+extension repository’s main commit against the revision embedded by VSCE.
+Installation requires Git, Node.js, npm, repository access and registry access.
+The installer builds the detected commit in a temporary directory, installs the
+VSIX and checks its installed ID, version and revision. Reopen VS Code or run
+**Developer: Reload Window** after the completion notification.
 
-Select **Actualizar AI-CORE** to run `git pull --ff-only` in that checkout.
-Commit or stash local changes and resolve any branch divergence in Git before
-retrying. The VS Code extension is updated separately.
+Automatic checks use git ls-remote without fetching objects. Clicking the button
+allows a fetch even with git_fetch disabled. The core checkout at `~/.ai-core`
+updates its tracked branch by fast-forward only and verifies HEAD.
+Commit or stash local changes and resolve divergence before retrying.
 
 ## Find agents and skills
 
@@ -207,8 +211,7 @@ uses the short window when both included windows have capacity. An exhausted
 included window blocks that route. The meter shows an extra route when the
 provider reports usable extra capacity. Percentages from different periods stay
 separate. Expired readings remain unconfirmed until the provider supplies fresh data.
-The header badge shows the lowest remaining percentage across current included
-periods. Codex reports usage in its primary and secondary rate-limit windows.
+The header badge prefers the short-term remaining percentage and falls back to the longer period when needed. Exhausted quotas and confirmed extra capacity still apply. Codex reports usage in its primary and secondary rate-limit windows.
 Claude Code reports utilization in five-hour and seven-day windows. Copilot
 reports its premium or chat quota as a percentage or as used requests and an
 entitlement. Hover over or focus the badge to see the quota breakdown and reported

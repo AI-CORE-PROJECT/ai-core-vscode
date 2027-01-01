@@ -2,6 +2,9 @@
 
 ## 0.6.10
 
+- Share the [update button](features/chat.md#update-ai-core) across the extension and core and document reload steps in Help.
+- Prefer short-term remaining quota in the provider badge.
+
 - Display Lucide icons in conversation titles and previews, plan steps, replies and table statuses.
 
 - Match work plan header, row and button spacing to the changed files panel. Use the same Lucide chevron for [work plans](features/chat.md#work-plans) and activity summaries.

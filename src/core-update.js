@@ -28,12 +28,13 @@ async function git(root, ...args) {
 async function trackingBranch(directory) {
     const root = await realpath(directory);
     const top = await realpath(await git(root, 'rev-parse', '--show-toplevel'));
-    if (relative(root, top) || !await fetchAllowed(root)) return;
+    if (relative(root, top)) return;
     const branch = await git(root, 'symbolic-ref', '--short', 'HEAD');
     const remote = await git(root, 'config', '--get', 'branch.' + branch + '.remote');
     const merge = await git(root, 'config', '--get', 'branch.' + branch + '.merge');
     if (!merge.startsWith('refs/heads/') || !(await git(root, 'remote')).split(/\r?\n/).includes(remote)) return;
-    return { root, branch, remote, merge };
+    const url = await git(root, 'remote', 'get-url', '--', remote);
+    return { root, branch, remote, merge, url };
 }
 
 async function comparison(root) {
@@ -53,9 +54,16 @@ function createCoreUpdater(directory) {
                 candidate = undefined;
                 const target = await trackingBranch(directory);
                 if (!target) return false;
-                await git(target.root, 'fetch', '--no-tags', '--no-prune', '--no-prune-tags',
-                    '--no-recurse-submodules', '--', target.remote);
-                if ((await comparison(target.root)).behind > 0) candidate = target;
+                const ref = await git(target.root, 'ls-remote', '--exit-code', '--', target.remote, target.merge);
+                const [head, name] = ref.split(/\s+/);
+                if (name !== target.merge || !/^[a-f0-9]{40,64}$/.test(head)) return false;
+                try {
+                    await git(target.root, 'merge-base', '--is-ancestor', head, 'HEAD');
+                } catch (error) {
+                    // Unknown objects are expected before an explicit download.
+                    if (![1, 128].includes(error.code)) throw error;
+                    candidate = target;
+                }
                 return Boolean(candidate);
             } catch {
                 return false;
@@ -63,7 +71,7 @@ function createCoreUpdater(directory) {
                 active = false;
             }
         },
-        async update() {
+        async update({ fromButton = false } = {}) {
             if (active || !candidate) return;
             active = true;
             try {
@@ -72,7 +80,10 @@ function createCoreUpdater(directory) {
                     candidate = undefined;
                     return 'unavailable';
                 }
-                const { root, remote, merge } = target;
+                const { root, remote } = target;
+                if (!fromButton && !await fetchAllowed(root)) return 'unavailable';
+                await git(root, 'fetch', '--no-tags', '--no-prune', '--no-prune-tags',
+                    '--no-recurse-submodules', '--', remote);
                 const { ahead, behind } = await comparison(root);
                 if (!behind) {
                     candidate = undefined;
@@ -80,8 +91,9 @@ function createCoreUpdater(directory) {
                 }
                 if (ahead) return 'diverged';
                 if (await git(root, 'status', '--porcelain', '--untracked-files=normal')) return 'dirty';
-                await git(root, 'pull', '--ff-only', '--no-rebase', '--no-autostash',
-                    '--no-recurse-submodules', '--', remote, merge);
+                const expected = await git(root, 'rev-parse', '@{upstream}');
+                await git(root, 'merge', '--ff-only', '--no-autostash', expected);
+                if (await git(root, 'rev-parse', 'HEAD') !== expected) return 'failed';
                 candidate = undefined;
                 return 'updated';
             } catch {

@@ -6,7 +6,7 @@
   "version": "0.6.10",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/AI-CORE-PROJECT/ai-core-vscode.git" },
-  "files": ["src/*.js", "src/whisper.py", "media/*.js", "media/chat.css", "media/ai-core.svg", "media/ai-core-activity.svg", "docs/**/*.md", "LICENSE", "node_modules/**"],
+  "files": ["src/*.js", "src/revision.txt", "src/whisper.py", "media/*.js", "media/chat.css", "media/ai-core.svg", "media/ai-core-activity.svg", "docs/**/*.md", "LICENSE", "node_modules/**"],
   "private": true,
   "engines": {
     "vscode": "^1.100.0"
@@ -25,6 +25,7 @@
     }
   },
   "scripts": {
+    "vscode:prepublish": "git rev-parse --verify HEAD > src/revision.txt",
     "check": "node --check src/extension.js && node --check src/plan-channel.js && node --check src/accounts.js && node --check media/language.js && node --check media/chat.js && node --check src/codex-chat.js && node --check src/provider-chat.js && node --check src/turn-review.js && node --check src/link-preview.js && node --check src/checkpoints.js && node --check src/chat-history.js && node --check media/context.js && node --check media/session.js && node --check media/queue.js && node --check media/markdown.js && node --check media/review.js && node --check media/work-plan.js && node --check media/notices.js && node --check src/interaction.js && node --check src/limits.js && node --check src/capabilities.js && node --check media/search.js && node --check media/file-icons.js && node --check src/file-icons.js && node --check src/question-tool.js",
     "test": "node --test",
     "test:vscode": "node integration/run.js",

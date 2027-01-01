@@ -16,6 +16,7 @@ const { codexQuotaWindows, readCodexAccount, readCodexUsage, readClaudeAccount, 
 const { linkPreview, remoteImagePreview } = require('./link-preview');
 const { registerFileIcons } = require('./file-icons');
 const { loadToolCatalog } = require('./tool-catalog');
+const { createExtensionUpdater } = require('./extension-update');
 const { createCoreUpdater } = require('./core-update');
 const { createPlanChannel, persistPlan } = require('./plan-channel');
 const { catalog } = require('./capabilities');
@@ -380,6 +381,7 @@ function activate(context) {
     historyWrites = historyWrites.then(() => refreshHistoryIndex(isHistoryEnabled()
         ? history?.entries ?? context.workspaceState.get('chatHistory', []) : []));
     const toolCatalog = loadToolCatalog(join(homedir(), '.ai-core')).catch(() => []);
+    const extensionUpdater = createExtensionUpdater(vscode, context.extensionPath);
     const coreUpdater = createCoreUpdater(join(homedir(), '.ai-core'));
     const reviewTurnFiles = registerTurnReview(vscode, context, openFileLink, notifyProject);
     let selected = incoming?.provider ?? context.globalState.get('activeProvider', 'codex');
@@ -736,10 +738,14 @@ function activate(context) {
                 view.onDidDispose(() => titleSettings.dispose());
                 let activePreviews = 0;
                 let coreUpdatePending = false;
+                let checking;
                 async function checkCoreUpdate() {
                     if (coreUpdatePending) return;
-                    const available = await coreUpdater.check();
-                    if (available !== undefined) publish({ type: 'core-update', available });
+                    if (checking) return checking;
+                    checking = Promise.all([coreUpdater.check(), extensionUpdater.check()])
+                        .then(results => publish({ type: 'core-update', available: results.some(Boolean) }))
+                        .finally(() => { checking = undefined; });
+                    return checking;
                 }
                 const coreUpdatePoll = setInterval(() => {
                     if (view.visible) void checkCoreUpdate();
@@ -832,12 +838,17 @@ function activate(context) {
                     }
                     if (message?.type === 'update-core' && !coreUpdatePending) {
                         coreUpdatePending = true;
-                        const update = coreUpdater.update();
+                        await checking;
                         publish({ type: 'core-update', busy: true });
-                        const result = await update;
+                        const [result, extension] = await Promise.all([coreUpdater.update({ fromButton: true }), extensionUpdater.update()]);
                         coreUpdatePending = false;
-                        const available = ['dirty', 'diverged', 'failed'].includes(result);
-                        publish({ type: 'core-update', ...(result && { available }) });
+                        const available = extension === 'failed' || ['dirty', 'diverged', 'failed'].includes(result);
+                        publish({ type: 'core-update', available });
+                        if (extension === 'updated') {
+                            void vscode.window.showInformationMessage(uiText('Actualización de la extensión completada. Vuelve a abrir VS Code o recarga la ventana para ver los cambios.'));
+                        } else if (extension === 'failed') {
+                            void vscode.window.showWarningMessage(uiText('No se pudo instalar o verificar la extensión. Revisa Git, Node.js, npm y el acceso al repositorio.'));
+                        }
                         if (result === 'updated') {
                             void vscode.window.showInformationMessage(uiText('AI-CORE actualizado.'));
                         } else if (result === 'dirty') {
@@ -1687,7 +1698,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             </div>
             <button id="new" class="quiet" type="button" aria-label="Nueva conversaci&#243;n" data-tooltip="Nueva conversaci&#243;n">${icon("compose")}</button>
             <button id="open-help" class="quiet" type="button" aria-label="Ayuda" data-tooltip="Ayuda" aria-haspopup="dialog" aria-controls="help-dialog">${icon("lucide-circle-help")}</button>
-            <button id="update-core" class="quiet" type="button" aria-label="Actualizar AI-CORE" data-tooltip="Actualizar AI-CORE" hidden>${icon("lucide-download")}</button>
+            <button id="update-core" class="quiet" type="button" aria-label="Actualizar extensión" data-tooltip="Actualizar extensión" hidden>${icon("lucide-download")}</button>
             <button id="setup" class="quiet" type="button" aria-label="Ajustes" data-tooltip="Ajustes" aria-expanded="false" aria-controls="settings">${icon("settings")}</button>
         </div>
     </header>
@@ -1699,6 +1710,11 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
         <input id="help-search" type="search" placeholder="Buscar en la ayuda" aria-label="Buscar en la ayuda" autofocus>
         <div id="help-topics" class="sidebar-dialog-body">
             <p id="help-empty" role="status" hidden>Sin resultados. Prueba con otra palabra.</p>
+            <details>
+                <summary>${icon("chevron")}${icon("lucide-download")}<span>Actualizaciones</span></summary>
+                <p>Al abrir el chat y cada 15 minutos mientras esté visible, se buscan cambios en main. Pulsa Actualizar extensión para instalar las actualizaciones disponibles de la extensión y de AI-CORE. La extensión requiere Git, Node.js y npm. El botón permite descargar cambios del núcleo incluso con git_fetch desactivado. Mantén limpia la rama local.</p>
+                <p>Cuando termine la instalación, vuelve a abrir VS Code o ejecuta Developer: Reload Window desde la paleta de comandos para ver los cambios.</p>
+            </details>
             <details>
                 <summary>${icon("chevron")}${icon("lucide-plug")}<span>Primeros pasos y conexión</span></summary>
                 <p>Abre una carpeta de confianza en VS Code. Pulsa el nombre del proveedor o el engranaje, entra en Cuenta y elige Codex, Claude Code o GitHub Copilot. Inicia sesión con el botón del proveedor y guarda los cambios. Pulsa Nueva conversación para empezar.</p>
@@ -1745,7 +1761,7 @@ function render(css, script, logo, nonce, source, providerId, modules = [], lang
             </details>
             <details>
                 <summary>${icon("chevron")}${icon("lucide-circle-gauge")}<span>Cuota, créditos y límites</span></summary>
-                <p>El indicador superior muestra el porcentaje disponible más bajo de los periodos vigentes o el saldo de créditos. Pasa el cursor para ver cada periodo y su renovación. En Ajustes / Cuenta puedes consultar el plan. Si agotas la cuota, la cola espera a que vuelva a estar disponible. Si llenas el contexto, compacta la conversación.</p>
+                <p>El indicador superior muestra el porcentaje restante a corto plazo, el del periodo disponible si falta el corto o el saldo de créditos. Pasa el cursor para ver cada periodo y su renovación. En Ajustes / Cuenta puedes consultar el plan. Si agotas la cuota, la cola espera a que vuelva a estar disponible. Si llenas el contexto, compacta la conversación.</p>
             </details>
             <details>
                 <summary>${icon("chevron")}${icon("lucide-languages")}<span>Idioma, avisos y recuperación</span></summary>
