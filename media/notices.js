@@ -99,8 +99,10 @@ function showInteraction(relocalize = false) {
         if (request.chat) {
             if (request.sent || request.chat !== conversation || !asyncQuestions.has(request.id)) return;
             if (response.answers) {
-                const text = response.answers.map((values, i) =>
-                    request.questions[i].question + '\n' + values.join(', ')).join('\n\n');
+                const pairs = response.answers.map((values, i) => ({
+                    question: request.questions[i].question, answer: values.join(', '),
+                }));
+                const text = interactionText(pairs);
                 if (text.length > 20000 || !connected || submitting || stopMode || (busy && turnConversation !== conversation)) {
                     showError(text.length > 20000 ? uiText('Acorta la respuesta.') : uiText('Espera a que el chat esté disponible.'));
                     page = 0;
@@ -109,7 +111,7 @@ function showInteraction(relocalize = false) {
                 }
                 if (busy && request.live) {
                     request.sent = true;
-                    request.replyText = response.answers.map(values => values.join(', ')).join('\n');
+                    request.pairs = pairs;
                     request.promptId = activeTurnId;
                     for (const control of card.querySelectorAll('button,input')) control.disabled = true;
                     vscode.postMessage({ type: 'async-answer', id: request.id, turn: request.turn, text });
@@ -121,10 +123,11 @@ function showInteraction(relocalize = false) {
                     showError('Espera a que termine el turno actual para responder.');
                     return;
                 }
-                startSubmission(conversation, { text, attachments: [], files: [], model: model.value,
+                startSubmission(conversation, { text, pairs, attachments: [], files: [], model: model.value,
                     effort: effort.value, permissionMode: selectedPermission() });
             }
             asyncQuestions.delete(request.id);
+            flushInteractionReplies();
             showInteraction();
             showLimit();
             return;
@@ -152,7 +155,7 @@ function showInteraction(relocalize = false) {
         heading.append(icon(approval ? 'shield' : 'profile'),
             noticeNode('strong', approval ? uiText('Solicitud de permiso') : question.header || uiText('Tu respuesta')));
         const count = request.questions?.length;
-        heading.append(noticeNode('small', count > 1 ? (page + 1) + uiText(' de ') + count : activeName));
+        heading.append(noticeNode('small', activeName));
         const body = noticeNode('div', null, 'notice-body');
         const actions = noticeNode('div', null, 'notice-actions');
         card.replaceChildren(heading, body, actions);
@@ -210,7 +213,13 @@ function showInteraction(relocalize = false) {
         }
         card.onkeydown = null;
         const fieldset = noticeNode('fieldset');
-        fieldset.append(noticeNode('legend', question.question));
+        const legend = noticeNode('legend', question.question);
+        if (count > 1) {
+            const progress = noticeNode('span', (page + 1) + ' / ' + count, 'question-progress');
+            progress.setAttribute('aria-label', (page + 1) + uiText(' de ') + count);
+            legend.prepend(progress);
+        }
+        fieldset.append(legend);
         body.append(fieldset);
         const previous = answers[page] ?? [];
         const options = [];
@@ -383,8 +392,9 @@ function initNotices() {
             if (data.ok) {
                 asyncQuestions.delete(data.id);
                 if (request.chat === turnConversation && request.promptId === activeTurnId) {
-                    appendInteractionReply(request.replyText);
+                    appendInteractionReply(request.pairs);
                 }
+                flushInteractionReplies();
             } else {
                 request.sent = false;
                 if (request.chat === conversation) showError('No se confirmó la respuesta. Revisa el turno antes de volver a enviarla.');

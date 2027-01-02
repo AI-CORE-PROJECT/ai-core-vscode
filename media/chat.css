@@ -433,6 +433,7 @@ section.history-section {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+.message-body > .interaction-pair + .interaction-pair { margin-block-start: .8em; }
 .message-body:empty { display: none; }
 .message-body :where(p, li) { color: inherit; line-height: inherit; margin: 0; }
 .message-body > * { margin-block: 0; }
@@ -683,6 +684,18 @@ section.history-section {
 }
 .notice-body fieldset { border: 0; min-width: 0; margin: 0; padding: 2px; }
 .notice-body legend { padding: 0 0 5px; }
+.question-progress {
+    display: inline-block;
+    margin-inline-end: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground);
+    font-size: .92em;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
 .notice-choice { align-items: start; padding: 5px; cursor: pointer; border-radius: 5px; }
 .notice-choice:hover, .notice-choice:has(:checked) { background: var(--vscode-list-hoverBackground, var(--surface-muted)); }
 .notice-choice small { display: block; }

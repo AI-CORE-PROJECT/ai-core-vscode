@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep each interaction question and answer together before the result, including in saved chats.
+- Show progress before each question in a multi-question request.
 - Match Mermaid previews and zoomed diagrams to the VS Code theme and use a Lucide chevron for source disclosure.
 
 - Load independent tool directories and history checks concurrently. Start provider checks during preference saves and skip unchanged Markdown blocks during streaming.

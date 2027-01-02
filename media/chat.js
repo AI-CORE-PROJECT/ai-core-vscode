@@ -2087,12 +2087,32 @@ function addCodeToolbar(code) {
     wrapper.append(toolbar, pre);
 }
 
-function appendInteractionReply(text) {
+function interactionText(pairs) {
+    return pairs.map(({ question, answer }) => question ? question + '\n' + answer : answer).join('\n\n');
+}
+
+function renderInteraction(body, pairs) {
+    body.replaceChildren();
+    for (const { question, answer } of pairs) {
+        const group = document.createElement('div');
+        group.className = 'interaction-pair';
+        if (question) {
+            const title = document.createElement('strong');
+            title.textContent = question;
+            group.append(title, '\n');
+        }
+        group.append(answer);
+        body.append(group);
+    }
+}
+
+function appendInteractionReply(pairs) {
+    const text = interactionText(pairs);
     if (!turnStream || !text) return;
     const follow = conversation === turnConversation &&
         transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
-    turnItems.push({ id: crypto.randomUUID(), role: 'user', interaction: true, text, sentAt: Date.now() });
-    addMessage('You', text, [], turnStream);
+    turnItems.push({ id: crypto.randomUUID(), role: 'user', interaction: true, pairs, text, sentAt: Date.now() });
+    renderInteraction(addMessage('You', '', [], turnStream).body, pairs);
     if (follow) transcript.scrollTop = transcript.scrollHeight;
 }
 
@@ -2125,6 +2145,7 @@ function addRecord(record, index, reply) {
         if (prompt >= 0) message.article.dataset.prompt = String(prompt);
         if (prompt >= 0) addAction(actions, uiText('Regenerar'), () => forkAt(prompt, true), uiText('Regenerar respuesta'), 'refresh');
     } else {
+        if (record.pairs?.length) renderInteraction(message.body, record.pairs);
         if (!reply) appendFileChips(message, record.fileNames ?? []);
         if (Number.isFinite(record.sentAt)) {
             const time = document.createElement('time');
@@ -3227,6 +3248,7 @@ function startSubmission(id, submission) {
     if (!pendingMessage) {
         pendingMessage = addMessage('You', submission.text, submission.attachments.map(item => item.url),
             conversation === id ? transcript : document.createDocumentFragment());
+        if (submission.pairs) renderInteraction(pendingMessage.body, submission.pairs);
         pendingMessage.sentAt = Date.now();
         appendFileChips(pendingMessage, submission.files.map(file => file.name));
     }
@@ -3326,7 +3348,23 @@ get('stop-background').addEventListener('click', () => {
     renderHistory();
 });
 
-window.addEventListener('message', ({ data }) => {
+const deferredReplies = [];
+function flushInteractionReplies(finishing = false) {
+    if (!finishing && hasLiveQuestions()) return;
+    for (const data of deferredReplies.splice(0)) handleChatMessage({ data }, true);
+}
+
+function hasLiveQuestions() {
+    return [...asyncQuestions.values()].some(request => request.live && request.chat === turnConversation);
+}
+
+window.addEventListener('message', handleChatMessage);
+function handleChatMessage({ data }, replay = false) {
+    if (!replay && (data.type === 'delta' || data.type === 'reply') && hasLiveQuestions()) {
+        deferredReplies.push(data);
+        return;
+    }
+    if (data.type === 'done') flushInteractionReplies(true);
     switch (data.type) {
         case 'whisper-setup-ended':
             get('prepare-whisper').disabled = false;
@@ -3624,7 +3662,7 @@ window.addEventListener('message', ({ data }) => {
             }
             break;
         case 'interaction-reply':
-            appendInteractionReply(data.text);
+            appendInteractionReply(data.pairs);
             break;
         case 'sent': {
             if (!submitting || !turnConversation || !previousSubmission) break;
@@ -3671,6 +3709,7 @@ window.addEventListener('message', ({ data }) => {
                 id: crypto.randomUUID(), role: 'user', text: data.text, images: data.images, context: previousSubmission.files,
                 fileNames: previousSubmission.files.map(file => file.name), sentAt: pendingMessage?.sentAt ?? Date.now(),
             };
+            if (previousSubmission.pairs) userRecord.pairs = previousSubmission.pairs;
             entry.records.push(userRecord);
             updateConversation(entry, userRecord.sentAt);
             saveHistory();
@@ -4073,7 +4112,7 @@ window.addEventListener('message', ({ data }) => {
             if (data.status !== 'loading') startupReady('account-profile');
         }
     }
-});
+}
 
 function localizeProvider(name, status) {
     renderLoginButton(get('chat-login'), activeProvider);
