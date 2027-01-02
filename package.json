@@ -3,7 +3,7 @@
   "displayName": "AI-CORE",
   "description": "A unified AI agent workspace for VS Code, powered by AI-CORE.",
   "publisher": "ai-core",
-  "version": "0.6.10",
+  "version": "0.6.11",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/AI-CORE-PROJECT/ai-core-vscode.git" },
   "files": ["src/*.js", "src/revision.txt", "src/whisper.py", "media/*.js", "media/chat.css", "media/ai-core.svg", "media/ai-core-activity.svg", "docs/**/*.md", "LICENSE", "node_modules/**"],

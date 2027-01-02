@@ -1372,6 +1372,18 @@ button.activity-copy:has(.ui-icon) {
     padding: 5px;
 }
 .reply-artifact img { display: block; max-width: 100%; max-height: 160px; object-fit: contain; }
+.mermaid-preview summary {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    list-style: none;
+}
+.mermaid-preview details:not([open]) > summary .ui-icon { transform: rotate(-90deg); }
+.mermaid-preview img, #image-zoom-preview[src^="data:image/svg+xml"] { color-scheme: light; }
+:is(.vscode-dark, .vscode-high-contrast) :is(.mermaid-preview img, #image-zoom-preview[src^="data:image/svg+xml"]) {
+    color-scheme: dark;
+}
 .reply-artifact figcaption { overflow-wrap: anywhere; }
 
 .tool-activity pre {

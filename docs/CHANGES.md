@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Match Mermaid previews and zoomed diagrams to the VS Code theme and use a Lucide chevron for source disclosure.
+
 - Load independent tool directories and history checks concurrently. Start provider checks during preference saves and skip unchanged Markdown blocks during streaming.
 
 ## 0.6.10

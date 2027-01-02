@@ -166,7 +166,7 @@ La salida de Codex es un flujo de eventos del agente. En un mismo turno, Codex p
 
 - Las respuestas y los planes usan Markdown con encabezados, listas, énfasis y tablas.
 - Las rutas y líneas pueden aparecer como enlaces al espacio de trabajo. En CLI pueden verse marcas de cita sin interpretar, como `:codex-file-citation{...}`.
-- El hilo muestra listas y citas anidadas, casillas de tareas, tablas con alineación por columna, fórmulas LaTeX y secciones plegables con `details` y `summary`. Los diagramas Mermaid compatibles ofrecen una vista ampliable y acceso al código fuente.
+- El hilo muestra listas y citas anidadas, casillas de tareas, tablas con alineación por columna, fórmulas LaTeX y secciones plegables con `details` y `summary`. Los diagramas Mermaid compatibles se adaptan al tema claro u oscuro de VS Code y ofrecen una vista ampliable y acceso al código fuente.
 - Para previsualizar una imagen HTTPS, selecciona **Cargar imagen externa**. La vista previa requiere un espacio de trabajo de confianza y admite PNG, JPEG, GIF y WebP de menos de 2 MiB.
 - AI-CORE permite exportar una conversación a Markdown o JSON. Codex CLI puede conservar varios turnos en registros JSONL bajo `~/.codex/sessions/`.
 

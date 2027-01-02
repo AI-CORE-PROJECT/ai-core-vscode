@@ -1090,7 +1090,11 @@ function activate(context) {
                             try {
                                 if (message.type === 'mermaid-preview' && message.target.length <= 4000) {
                                     const { renderMermaidSVG } = await import('beautiful-mermaid');
-                                    const svg = renderMermaidSVG(message.target);
+                                    // Embedded SVGs inherit the image element's preferred color scheme.
+                                    const svg = renderMermaidSVG(message.target, {
+                                        bg: 'light-dark(#ffffff, #1e1e1e)',
+                                        fg: 'light-dark(#242424, #e6e6e6)'
+                                    }).replace('</style>', 'svg { color-scheme: light dark; }</style>');
                                     url = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
                                 } else if (message.type === 'image-preview' && vscode.workspace.isTrusted) {
                                     if (!/^https:\/\//i.test(message.target)) {

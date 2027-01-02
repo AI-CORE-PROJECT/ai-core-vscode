@@ -1199,7 +1199,7 @@ function addDiagramArtifact(pre, source) {
     const details = document.createElement('details');
     details.open = true;
     const summary = document.createElement('summary');
-    summary.textContent = 'Mermaid';
+    summary.append(icon('chevron'), 'Mermaid');
     const status = document.createElement('p');
     status.className = 'image-preview-status';
     status.hidden = true;
